@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<style>
+  /* --color-* variables come from the host (MCP Apps style variables). */
+  body { margin: 0; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 16px; font: 14px var(--font-sans, system-ui); background: var(--color-background-primary, #fff); color: var(--color-text-primary, #111); }
+  /* White background keeps the quiet zone scannable in dark mode. */
+  img { display: block; width: 280px; height: 280px; padding: 12px; box-sizing: border-box; background: #fff; border-radius: var(--border-radius-lg, 12px); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15); }
+  img[hidden] { display: none; }
+  label { display: flex; align-items: center; gap: 8px; }
+  select { font: inherit; color: var(--color-text-primary, #111); background: var(--color-background-secondary, #fff); border: 1px solid var(--color-border-primary, #888); border-radius: var(--border-radius-md, 6px); padding: 4px 8px; }
+  select:focus-visible { outline: 2px solid var(--color-ring-primary, currentColor); outline-offset: 2px; }
+</style>
+<img id="qr" alt="QR code" hidden>
+<label>Error correction
+  <select id="level"><option>L</option><option>M</option><option>Q</option><option>H</option></select>
+</label>
+<script>
+const pending = new Map();
+let nextId = 1, text;
+// The host has no fixed origin (sandboxed iframe), so the target origin is "*".
+const post = (m) => parent.postMessage({ jsonrpc: "2.0", ...m }, "*");
+const request = (method, params) =>
+  new Promise((resolve) => { const id = nextId++; pending.set(id, resolve); post({ id, method, params }); });
+const applyStyles = (ctx) => {
+  const inset = ctx?.safeAreaInsets;
+  if (inset) document.body.style.padding = `${16 + inset.top}px ${16 + inset.right}px ${16 + inset.bottom}px ${16 + inset.left}px`;
+  for (const [k, v] of Object.entries((ctx && ctx.styles && ctx.styles.variables) || {}))
+    document.documentElement.style.setProperty(k, v);
+};
+
+function render(c) {
+  text = c.text;
+  const img = document.getElementById("qr");
+  img.src = "data:image/svg+xml;base64," + c.svg;
+  img.hidden = false;
+  document.getElementById("level").value = c.errorCorrection;
+  post({ method: "ui/notifications/size-changed", params: { height: document.documentElement.scrollHeight } });
+}
+
+// Calls the app-only tool through the host.
+document.getElementById("level").onchange = async (e) => {
+  const reply = await request("tools/call", { name: "render_qr", arguments: { text, error_correction: e.target.value } });
+  if (reply.result && reply.result.structuredContent) render(reply.result.structuredContent);
+};
+
+window.addEventListener("message", (event) => {
+  if (event.source !== parent) return;
+  const m = event.data;
+  if (m.id !== undefined && !m.method) { const done = pending.get(m.id); pending.delete(m.id); if (done) done(m); return; }
+  if (m.method === "ui/notifications/host-context-changed") applyStyles(m.params);
+  if (m.method === "ui/notifications/tool-result" && m.params?.structuredContent) render(m.params.structuredContent);
+});
+
+request("ui/initialize", {
+  appInfo: { name: "qr-code", version: "1.0.0" },
+  appCapabilities: {},
+  protocolVersion: "2026-01-26",
+}).then((reply) => {
+  applyStyles(reply.result && reply.result.hostContext);
+  post({ method: "ui/notifications/initialized", params: {} });
+});
+</script>

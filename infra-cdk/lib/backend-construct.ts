@@ -903,6 +903,52 @@ export class BackendConstruct extends Construct {
       // credentialProviderConfigurations defaults to [GatewayCredentialProvider.iamRole()]
     })
 
+    // Optional example MCP server on AgentCore Runtime, called by the Gateway with SigV4 (Gateway role).
+    let qrCodeTarget: cdk.CfnResource | undefined
+    if (config.backend.qr_code_target.enabled) {
+      const qrRuntime = new agentcore.Runtime(this, "QrCodeRuntime", {
+        runtimeName: `${config.stack_name_base.replace(/-/g, "_")}_qr_code`,
+        agentRuntimeArtifact: agentcore.AgentRuntimeArtifact.fromAsset(
+          path.resolve(__dirname, "..", "..", "gateway", "tools", "qr_code"),
+          { platform: ecr_assets.Platform.LINUX_ARM64 }
+        ),
+        protocolConfiguration: agentcore.ProtocolType.MCP,
+        networkConfiguration: this.buildNetworkConfiguration(config),
+        description: "QR code MCP server",
+      })
+      qrRuntime.grantInvokeRuntime(gatewayRole)
+
+      // L1: the L2 IAM credential provider renders no service name, which an MCP server target needs.
+      const encodedRuntimeArn = cdk.Fn.join("", [
+        "arn%3Aaws%3Abedrock-agentcore%3A", this.region, "%3A", this.account, "%3Aruntime%2F",
+        qrRuntime.agentRuntimeId,
+      ])
+      qrCodeTarget = new agentcore.CfnGatewayTarget(this, "QrCodeGatewayTarget", {
+        gatewayIdentifier: gateway.gatewayId,
+        name: "qr-code-target",
+        description: "QR code MCP server on AgentCore Runtime",
+        targetConfiguration: {
+          mcp: {
+            mcpServer: {
+              endpoint: cdk.Fn.join("", [
+                `https://bedrock-agentcore.${this.region}.amazonaws.com/runtimes/`,
+                encodedRuntimeArn,
+                "/invocations?qualifier=DEFAULT",
+              ]),
+            },
+          },
+        },
+        credentialProviderConfigurations: [
+          {
+            credentialProviderType: "GATEWAY_IAM_ROLE",
+            credentialProvider: { iamCredentialProvider: { service: "bedrock-agentcore" } },
+          },
+        ],
+      })
+      qrCodeTarget.node.addDependency(qrRuntime)
+      qrCodeTarget.node.addDependency(gatewayRole)
+    }
+
     // Ensure proper creation order
     gateway.node.addDependency(this.machineClient)
     gateway.node.addDependency(gatewayRole)
@@ -1019,6 +1065,8 @@ export class BackendConstruct extends Construct {
     )
       .split("\n")
       .filter((line: string) => !line.trimStart().startsWith("//"))
+      // Cedar rejects actions of a target that does not exist.
+      .filter((line: string) => config.backend.qr_code_target.enabled || !line.includes("qr-code-target___"))
       .join("\n")
       .trim()
       .replaceAll("{{GATEWAY_ARN}}", gateway.gatewayArn)
@@ -1037,6 +1085,7 @@ export class BackendConstruct extends Construct {
 
     // Policy must be created after the Gateway and its target are ready
     cedarPolicy.node.addDependency(gatewayTarget)
+    if (qrCodeTarget) cedarPolicy.node.addDependency(qrCodeTarget)
 
     // Store AgentCore Gateway URL in SSM for AgentCore Runtime access
     new ssm.StringParameter(this, "GatewayUrlParam", {

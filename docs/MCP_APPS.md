@@ -40,6 +40,12 @@ def my_page() -> str:
 
 Allow the tools of a Gateway server in `gateway/policies/policy.cedar`. The page is a single HTML file that talks to the chat with JSON-RPC over `postMessage`, usually through the `@modelcontextprotocol/ext-apps` view SDK.
 
+## Example target (optional)
+
+The QR code server is an optional example of such a server. Set the existing option `backend.qr_code_target.enabled: true` in `infra-cdk/config.yaml` to host `gateway/tools/qr_code/` on AgentCore Runtime as a Gateway MCP server target, like `sample-tool-target`. Its `generate_qr` tool makes a QR code from text and shows it; the page's error correction selector calls the app-only `render_qr` tool through the Gateway. The QR code travels in `structuredContent`, so the model only reads a one-line text. Ask the agent: "Make a QR code for https://aws.amazon.com".
+
+The example is available for CDK deployments (`infra-cdk/`) only; `infra-terraform/` has no `backend.qr_code_target` setting. The QR server was written for FAST with the MCP Apps `qr-server` example ([ext-apps](https://github.com/modelcontextprotocol/ext-apps), commit ea3e9d0e624a20bc1c51310292f09d9b8ed17161) as a reference for the tool interface; no source file or page markup from that example is included.
+
 ## Limits
 
 - Pages that need `localStorage`, cookies or their own origin do not work in the opaque-origin iframe.

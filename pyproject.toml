@@ -33,7 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Development dependencies
-dev = ["pytest>=7.0.0", "ruff>=0.1.0", "mypy>=1.0.0"]
+dev = ["pytest>=7.0.0", "ruff>=0.1.0", "mypy>=1.0.0", "mcp==1.30.0", "qrcode==8.2"]
 
 # Strands agent dependencies (for local development)
 agent-strands = [
