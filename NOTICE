@@ -111,6 +111,15 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
+5. @modelcontextprotocol/ext-apps
+================================================================================
+Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
+
+The package metadata declares the MIT License. The project is transitioning to
+the Apache License, Version 2.0, as stated in its LICENSE file:
+http://www.apache.org/licenses/LICENSE-2.0
+
+================================================================================
 
 For the full text of licenses, please see the individual LICENSE files
 in the source distribution or visit the project homepages.

@@ -3,8 +3,9 @@
 import { useState } from "react"
 import { Wrench, Loader2, CheckCircle2, CircleSlash, ChevronRight, ChevronDown } from "lucide-react"
 import type { ToolRenderProps } from "@/hooks/useToolRenderer"
+import { McpAppFrame } from "./McpAppFrame"
 
-export function ToolCallDisplay({ name, args, status, result }: ToolRenderProps) {
+export function ToolCallDisplay({ name, args, status, result, ui, onAppProxy }: ToolRenderProps) {
   const [expanded, setExpanded] = useState(false)
 
   return (
@@ -54,6 +55,8 @@ export function ToolCallDisplay({ name, args, status, result }: ToolRenderProps)
           )}
         </div>
       )}
+
+      {ui && <McpAppFrame ui={ui} toolName={name} onProxy={onAppProxy} />}
     </div>
   )
 }

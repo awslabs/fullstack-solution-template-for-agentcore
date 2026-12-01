@@ -107,6 +107,10 @@ See `frontend/src/lib/agentcore-client/client.ts` for the parser selection logic
 
 The frontend automatically sends the correct payload format based on the pattern prefix. AG-UI patterns receive a `RunAgentInput` payload (with `threadId`, `messages`, `runId`), while HTTP patterns receive the standard `{ prompt, runtimeSessionId }` format. This is handled by `AgentCoreClient.invoke()`.
 
+### MCP Apps
+
+The `agui-strands-agent` pattern can show interactive pages for MCP tools that declare one, using an `ACTIVITY_SNAPSHOT` event and `__proxiedMCPRequest` runs. See [MCP Apps](MCP_APPS.md).
+
 ---
 
 ## Deployment

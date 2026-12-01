@@ -1,7 +1,13 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AgentCoreConfig, AgentPattern, ChunkParser, StreamCallback } from "./types"
+import type {
+  AgentCoreConfig,
+  AgentPattern,
+  ChunkParser,
+  McpProxyRequest,
+  StreamCallback,
+} from "./types"
 import { parseStrandsChunk } from "./parsers/strands"
 import { parseLanggraphChunk } from "./parsers/langgraph"
 import { parseClaudeAgentSdkChunk } from "./parsers/claude-agent-sdk"
@@ -119,4 +125,52 @@ export class AgentCoreClient {
       signal,
     })
   }
+
+  /**
+   * Ask the agent to run one MCP request for an MCP Apps page. The agent answers
+   * without calling the model; the MCP result is in the response.
+   */
+  async proxyMcpRequest(
+    request: McpProxyRequest,
+    sessionId: string,
+    accessToken: string
+  ): Promise<unknown> {
+    if (!accessToken) throw new Error("No valid access token found.")
+    if (!this.runtimeArn) throw new Error("Agent Runtime ARN not configured.")
+
+    const body = this.pattern.startsWith("agui-")
+      ? {
+          threadId: sessionId,
+          runId: crypto.randomUUID(),
+          messages: [],
+          state: {},
+          tools: [],
+          context: [],
+          forwardedProps: { __proxiedMCPRequest: request },
+        }
+      : { runtimeSessionId: sessionId, action: "mcp_proxy", request }
+    const response = await this.post(body, sessionId, accessToken)
+    if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`)
+    return parseProxyResponse(await response.text())
+  }
+}
+
+/** The MCP result in the SSE text of a proxied request: AG-UI RUN_FINISHED or Strands `mcpResult`. */
+export function parseProxyResponse(text: string): unknown {
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("data: ")) continue
+    let event: { type?: string; result?: unknown; mcpResult?: unknown; message?: string }
+    try {
+      event = JSON.parse(line.substring(6))
+    } catch {
+      continue
+    }
+    if (event.type === "RUN_ERROR") throw new Error(event.message ?? "MCP request failed")
+    const result = event.type === "RUN_FINISHED" ? event.result : event.mcpResult
+    if (result === undefined) continue
+    const error = (result as { error?: unknown } | null)?.error
+    if (typeof error === "string") throw new Error(error)
+    return result
+  }
+  throw new Error("The agent did not answer the MCP request.")
 }

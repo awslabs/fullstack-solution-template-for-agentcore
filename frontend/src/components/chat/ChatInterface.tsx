@@ -8,7 +8,7 @@ import { Message, MessageSegment, ToolCall } from "./types"
 
 import { useGlobal } from "@/app/context/GlobalContext"
 import { AgentCoreClient } from "@/lib/agentcore-client"
-import type { AgentPattern } from "@/lib/agentcore-client"
+import type { AgentPattern, McpProxyRequest } from "@/lib/agentcore-client"
 import { submitFeedback } from "@/services/feedbackService"
 import { useAuth } from "react-oidc-context"
 import { useDefaultTool } from "@/hooks/useToolRenderer"
@@ -34,9 +34,22 @@ export default function ChatInterface() {
   // Stop stays disabled until the first stream event, when the agent has started
   const [streamStarted, setStreamStarted] = useState(false)
 
+  // MCP Apps pages read resources and call tools through the agent, as the signed-in user.
+  const proxyMcp = (request: McpProxyRequest) => {
+    if (!client) return Promise.reject(new Error("The agent is not ready."))
+    return client.proxyMcpRequest(request, sessionId, auth.user?.access_token ?? "")
+  }
+
   // Register default tool renderer (wildcard "*")
-  useDefaultTool(({ name, args, status, result }) => (
-    <ToolCallDisplay name={name} args={args} status={status} result={result} />
+  useDefaultTool(({ name, args, status, result, ui }) => (
+    <ToolCallDisplay
+      name={name}
+      args={args}
+      status={status}
+      result={result}
+      ui={ui}
+      onAppProxy={proxyMcp}
+    />
   ))
 
   // Load agent configuration and create client on mount
@@ -189,6 +202,14 @@ export default function ChatInterface() {
               tc.status = "complete"
             }
             updateMessage()
+            break
+          }
+          case "ui_resource": {
+            const tc = toolCallMap.get(event.toolUseId)
+            if (tc) {
+              tc.ui = event.ui
+              updateMessage()
+            }
             break
           }
           case "message": {

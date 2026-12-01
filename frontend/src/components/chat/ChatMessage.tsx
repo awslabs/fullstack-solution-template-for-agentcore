@@ -57,6 +57,7 @@ export function ChatMessage({
               args: seg.toolCall.input,
               status: seg.toolCall.status,
               result: seg.toolCall.result,
+              ui: seg.toolCall.ui,
             })}
           </div>
         )

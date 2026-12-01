@@ -84,9 +84,9 @@ describe("Build Output Tests", () => {
         if (jsFiles.length > 0) {
           const sampleFile = join(assetsPath, jsFiles[0])
           const content = readFileSync(sampleFile, "utf-8")
-          // Minified files typically have no newlines or very few
+          // Minified output has long lines. Average line length is used because bundled dependencies keep a few multi-line strings.
           const lineCount = content.split("\n").length
-          expect(lineCount).toBeLessThan(10) // Minified files should have very few lines
+          expect(content.length / lineCount).toBeGreaterThan(200)
         }
       }
     })

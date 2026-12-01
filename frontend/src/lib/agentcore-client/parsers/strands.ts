@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChunkParser } from "../types"
+import { toUiResourceEvent } from "@/lib/mcp-apps"
 
 /**
  * Parses SSE chunks from Strands agents.
@@ -19,6 +20,13 @@ export const parseStrandsChunk: ChunkParser = (line, callback) => {
     // Text streaming
     if (typeof json.data === "string") {
       callback({ type: "text", content: json.data })
+      return
+    }
+
+    // Page of a tool call (MCP Apps)
+    if (json.mcpApp) {
+      const event = toUiResourceEvent(json.mcpApp)
+      if (event) callback(event)
       return
     }
 
