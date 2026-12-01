@@ -25,7 +25,7 @@ import pytest
 _PATTERN_DIR = Path(__file__).resolve().parents[2] / "patterns" / "strands-single-agent"
 
 
-def _install_dependency_stubs() -> None:
+def _install_dependency_stubs(monkeypatch) -> None:
     """Register minimal stubs for ``mcp`` and ``strands`` in sys.modules.
 
     Only the symbols imported by ``mcp_registry`` are provided:
@@ -45,9 +45,9 @@ def _install_dependency_stubs() -> None:
     mcp_http_mod.streamablehttp_client = _streamablehttp_client
     mcp_client_pkg.streamable_http = mcp_http_mod
     mcp_pkg.client = mcp_client_pkg
-    sys.modules["mcp"] = mcp_pkg
-    sys.modules["mcp.client"] = mcp_client_pkg
-    sys.modules["mcp.client.streamable_http"] = mcp_http_mod
+    monkeypatch.setitem(sys.modules, "mcp", mcp_pkg)
+    monkeypatch.setitem(sys.modules, "mcp.client", mcp_client_pkg)
+    monkeypatch.setitem(sys.modules, "mcp.client.streamable_http", mcp_http_mod)
 
     # strands.tools.mcp.MCPClient
     strands_pkg = types.ModuleType("strands")
@@ -65,15 +65,15 @@ def _install_dependency_stubs() -> None:
     strands_mcp_mod.MCPClient = _MCPClient
     strands_tools_pkg.mcp = strands_mcp_mod
     strands_pkg.tools = strands_tools_pkg
-    sys.modules["strands"] = strands_pkg
-    sys.modules["strands.tools"] = strands_tools_pkg
-    sys.modules["strands.tools.mcp"] = strands_mcp_mod
+    monkeypatch.setitem(sys.modules, "strands", strands_pkg)
+    monkeypatch.setitem(sys.modules, "strands.tools", strands_tools_pkg)
+    monkeypatch.setitem(sys.modules, "strands.tools.mcp", strands_mcp_mod)
 
 
 @pytest.fixture()
 def mcp_registry(monkeypatch):
     """Import (fresh) the module under test with dependency stubs installed."""
-    _install_dependency_stubs()
+    _install_dependency_stubs(monkeypatch)
     monkeypatch.syspath_prepend(str(_PATTERN_DIR))
     # Ensure a clean import each test so module-level state can't leak.
     sys.modules.pop("tools.mcp_registry", None)

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Wrench, Loader2, CheckCircle2, ChevronRight, ChevronDown } from "lucide-react"
+import { Wrench, Loader2, CheckCircle2, CircleSlash, ChevronRight, ChevronDown } from "lucide-react"
 import type { ToolRenderProps } from "@/hooks/useToolRenderer"
 
 export function ToolCallDisplay({ name, args, status, result }: ToolRenderProps) {
@@ -27,6 +27,11 @@ export function ToolCallDisplay({ name, args, status, result }: ToolRenderProps)
           <Loader2 size={12} className="animate-spin text-amber-500 ml-auto" />
         )}
         {status === "complete" && <CheckCircle2 size={12} className="text-green-500 ml-auto" />}
+        {status === "stopped" && (
+          <span title="Stopped" className="ml-auto">
+            <CircleSlash size={12} className="text-gray-400" aria-label="Stopped" />
+          </span>
+        )}
       </button>
 
       {expanded && (

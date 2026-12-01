@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Stop streaming** — a Stop button ends a streaming reply in the chat and asks the Strands patterns to stop the agent. See `docs/STOP_STREAMING.md`.
+
 ### Changed
 
 - **AG-UI 1.0** — AG-UI agent patterns upgraded to the 1.0 protocol: `ag-ui-protocol==1.0.0`, `ag-ui-strands==1.0.4` (requires `strands-agents>=1.55.0`, pinned to `1.65.0`) for `agui-strands-agent`, and `ag-ui-langgraph==0.0.47` with `copilotkit==0.1.97` for `agui-langgraph-agent`. No changes to agent logic were needed

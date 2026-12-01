@@ -17,6 +17,7 @@ from strands.models import BedrockModel
 from tools.gateway import create_gateway_mcp_client
 from tools.mcp_registry import build_registry_mcp_clients, is_discovery_enabled
 from utils.auth import extract_user_id_from_context
+from utils.run_cancellation import cancel_run, running
 
 from tools.code_interpreter import StrandsCodeInterpreterTools
 
@@ -134,6 +135,13 @@ async def invocations(payload, context: RequestContext):
     user_query = payload.get("prompt")
     session_id = payload.get("runtimeSessionId")
 
+    if payload.get("action") == "cancel":
+        cancel_run(
+            extract_user_id_from_context(context), session_id, payload.get("message")
+        )
+        yield {"cancelled": True}
+        return
+
     if not all([user_query, session_id]):
         yield {
             "status": "error",
@@ -141,9 +149,11 @@ async def invocations(payload, context: RequestContext):
         }
         return
 
+    user_id = None
     try:
         user_id = extract_user_id_from_context(context)
         agent = create_strands_agent(user_id, session_id)
+        running[(user_id, session_id)] = agent
 
         async for event in agent.stream_async(user_query):
             yield json.loads(json.dumps(dict(event), default=str))
@@ -151,6 +161,8 @@ async def invocations(payload, context: RequestContext):
     except Exception as e:
         logger.exception("Agent run failed")
         yield {"status": "error", "error": str(e)}
+    finally:
+        running.pop((user_id, session_id), None)
 
 
 if __name__ == "__main__":
