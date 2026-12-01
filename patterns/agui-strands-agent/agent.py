@@ -16,6 +16,7 @@ from strands import Agent
 from strands.models import BedrockModel
 from tools.gateway import create_gateway_mcp_client
 from utils.auth import extract_user_id_from_context
+from utils.run_cancellation import TrackRun, cancel_run, running
 
 from tools.code_interpreter import StrandsCodeInterpreterTools
 
@@ -63,6 +64,13 @@ async def invocations(payload: dict, context: RequestContext):
     input_data = RunAgentInput.model_validate(payload)
     actor_id = extract_user_id_from_context(context)
 
+    if (input_data.forwarded_props or {}).get("action") == "cancel":
+        cancel_run(
+            actor_id, input_data.thread_id, input_data.forwarded_props.get("message")
+        )
+        yield {"cancelled": True}
+        return
+
     # session_manager is supplied per-thread via the provider below, not here.
     agent = Agent(
         model=MODEL,
@@ -77,6 +85,9 @@ async def invocations(payload: dict, context: RequestContext):
             session_manager_provider=_make_session_manager_provider(actor_id),
             # Disable client-side replay so the session manager owns history.
             replay_history_into_strands=False,
+            thread_agent_kwargs=lambda _: {
+                "hooks": [TrackRun(actor_id, input_data.thread_id)]
+            },
         ),
     )
 
@@ -90,6 +101,8 @@ async def invocations(payload: dict, context: RequestContext):
             message=str(exc) or type(exc).__name__,
             code=type(exc).__name__,
         ).model_dump(mode="json", by_alias=True, exclude_none=True)
+    finally:
+        running.pop((actor_id, input_data.thread_id), None)
 
 
 if __name__ == "__main__":

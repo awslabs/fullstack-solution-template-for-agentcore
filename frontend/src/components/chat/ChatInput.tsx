@@ -3,13 +3,16 @@
 import { FormEvent, KeyboardEvent, useRef, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Loader2Icon, Send } from "lucide-react"
+import { Send, Square } from "lucide-react"
 
 interface ChatInputProps {
   input: string
   setInput: (input: string) => void
   handleSubmit: (e: FormEvent) => void
   isLoading: boolean
+  /** Called when the user clicks Stop while a response is streaming. */
+  onStop?: () => void
+  stopDisabled?: boolean
   className?: string
 }
 
@@ -18,6 +21,8 @@ export function ChatInput({
   setInput,
   handleSubmit,
   isLoading,
+  onStop,
+  stopDisabled,
   className = "",
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -67,19 +72,17 @@ export function ChatInput({
           autoFocus
         />
 
-        <Button type="submit" disabled={!input.trim() || isLoading} className="h-10">
-          {isLoading ? (
-            <>
-              <Loader2Icon className="mr-2 h-4 w-4 animate-spin" />
-              Thinking...
-            </>
-          ) : (
-            <>
-              <Send className="h-4 w-4 mr-2" />
-              Send
-            </>
-          )}
-        </Button>
+        {isLoading && onStop ? (
+          <Button type="button" onClick={onStop} disabled={stopDisabled} className="h-10">
+            <Square className="h-4 w-4 mr-2 fill-current" />
+            Stop
+          </Button>
+        ) : (
+          <Button type="submit" disabled={!input.trim() || isLoading} className="h-10">
+            <Send className="h-4 w-4 mr-2" />
+            Send
+          </Button>
+        )}
       </form>
     </div>
   )

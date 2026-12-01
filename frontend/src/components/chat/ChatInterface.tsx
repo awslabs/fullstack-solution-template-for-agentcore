@@ -27,6 +27,13 @@ export default function ChatInterface() {
   // Ref for message container to enable auto-scrolling
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
+  // Aborts the streaming request when the user clicks Stop
+  const abortControllerRef = useRef<AbortController | null>(null)
+  // Reply text on screen; sent with the cancel request so the saved reply matches
+  const shownTextRef = useRef("")
+  // Stop stays disabled until the first stream event, when the agent has started
+  const [streamStarted, setStreamStarted] = useState(false)
+
   // Register default tool renderer (wildcard "*")
   useDefaultTool(({ name, args, status, result }) => (
     <ToolCallDisplay name={name} args={args} status={status} result={result} />
@@ -93,6 +100,14 @@ export default function ChatInterface() {
 
     setMessages(prev => [...prev, assistantResponse])
 
+    const abortController = new AbortController()
+    const { signal } = abortController
+    abortControllerRef.current = abortController
+    shownTextRef.current = ""
+    setStreamStarted(false)
+    // Outside the try so the catch can mark the stopped reply
+    const toolCallMap = new Map<string, ToolCall>()
+
     try {
       // Get auth token from react-oidc-context
       const accessToken = auth.user?.access_token
@@ -102,7 +117,6 @@ export default function ChatInterface() {
       }
 
       const segments: MessageSegment[] = []
-      const toolCallMap = new Map<string, ToolCall>()
 
       const updateMessage = () => {
         // Build content from text segments for backward compat
@@ -110,6 +124,7 @@ export default function ChatInterface() {
           .filter((s): s is Extract<MessageSegment, { type: "text" }> => s.type === "text")
           .map(s => s.content)
           .join("")
+        shownTextRef.current = content
 
         setMessages(prev => {
           const updated = [...prev]
@@ -124,7 +139,8 @@ export default function ChatInterface() {
 
       // User identity is extracted server-side from the validated JWT token,
       // not passed as a parameter — prevents impersonation via prompt injection.
-      await client.invoke(userMessage, sessionId, accessToken, event => {
+      await client.invoke(userMessage, sessionId, accessToken, signal, event => {
+        setStreamStarted(true)
         switch (event.type) {
           case "text": {
             // If text arrives after a tool segment, mark all pending tools as complete
@@ -187,6 +203,11 @@ export default function ChatInterface() {
         }
       })
     } catch (err) {
+      // Stop was clicked, not an error
+      if (signal.aborted) {
+        markLastMessageStopped(toolCallMap)
+        return
+      }
       const errorMessage = err instanceof Error ? err.message : "Unknown error"
       setError(`Failed to get response: ${errorMessage}`)
       console.error("Error invoking AgentCore:", err)
@@ -202,8 +223,35 @@ export default function ChatInterface() {
         return updated
       })
     } finally {
+      if (abortControllerRef.current === abortController) abortControllerRef.current = null
       setIsLoading(false)
     }
+  }
+
+  // Keep the partial reply, flag it as stopped, and end spinners on unfinished tool calls
+  const markLastMessageStopped = (toolCallMap: Map<string, ToolCall>) => {
+    for (const tc of toolCallMap.values()) {
+      if (tc.status === "streaming" || tc.status === "executing") tc.status = "stopped"
+    }
+    setMessages(prev => {
+      const updated = [...prev]
+      const last = updated[updated.length - 1]
+      if (last?.role === "assistant") {
+        updated[updated.length - 1] = {
+          ...last,
+          stopped: true,
+          segments: last.segments ? [...last.segments] : last.segments,
+        }
+      }
+      return updated
+    })
+  }
+
+  // Aborting the stream does not reach the agent on AgentCore Runtime, so also send a cancel request
+  const handleStop = () => {
+    const accessToken = auth.user?.access_token
+    if (client && accessToken) client.cancel(sessionId, accessToken, shownTextRef.current)
+    abortControllerRef.current?.abort()
   }
 
   // Handle form submission
@@ -292,6 +340,8 @@ export default function ChatInterface() {
               setInput={setInput}
               handleSubmit={handleSubmit}
               isLoading={isLoading}
+              onStop={handleStop}
+              stopDisabled={!streamStarted}
             />
           </div>
 
@@ -321,6 +371,8 @@ export default function ChatInterface() {
                 setInput={setInput}
                 handleSubmit={handleSubmit}
                 isLoading={isLoading}
+                onStop={handleStop}
+                stopDisabled={!streamStarted}
               />
             </div>
           </div>
