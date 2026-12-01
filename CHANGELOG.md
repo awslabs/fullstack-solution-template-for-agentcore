@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AG-UI frontend parser (`frontend/src/lib/agentcore-client/parsers/agui.ts`) handles AG-UI 1.0 tool results that carry content parts, surfaces `RUN_ERROR` in the chat, and ignores the 1.0 event types the lightweight chat does not render
 - `docs/AGUI_INTEGRATION.md` documents the AG-UI 1.0 versions and the CopilotKit generative UI component catalog
 
+### Added
+
+- `strands-browser-agent` pattern: the Strands single agent with a `browser` tool that drives the AgentCore Browser with Playwright, and a live view of the browser session in the chat
+
 ## [0.4.2] - 2026-06-12
 
 ### Added

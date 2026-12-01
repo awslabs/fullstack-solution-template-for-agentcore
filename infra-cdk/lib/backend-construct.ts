@@ -330,6 +330,22 @@ export class BackendConstruct extends Construct {
       })
     )
 
+    // Add Browser permissions (AgentCore managed browser, used by the strands-browser-agent pattern)
+    agentRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "BrowserAccess",
+        effect: iam.Effect.ALLOW,
+        actions: [
+          "bedrock-agentcore:StartBrowserSession",
+          "bedrock-agentcore:StopBrowserSession",
+          "bedrock-agentcore:GetBrowserSession",
+          "bedrock-agentcore:ConnectBrowserAutomationStream",
+          "bedrock-agentcore:ConnectBrowserLiveViewStream",
+        ],
+        resources: [`arn:aws:bedrock-agentcore:${this.region}:aws:browser/aws.browser.v1`],
+      })
+    )
+
     // Add OAuth2 Credential Provider access for AgentCore Runtime
     // The @requires_access_token decorator performs a two-stage process:
     // 1. GetOauth2CredentialProvider - Looks up provider metadata (ARN, vendor config, grant types)
