@@ -79,7 +79,10 @@ describe("Build Output Tests", () => {
       const assetsPath = join(buildDir, "assets")
       if (existsSync(assetsPath)) {
         const files = readdirSync(assetsPath)
-        const jsFiles = files.filter(f => f.endsWith(".js") && !f.endsWith(".map"))
+        // The lazy-loaded live view chunk bundles the vendored DCV SDK, which is unminified and large.
+        const jsFiles = files.filter(
+          f => f.endsWith(".js") && !f.endsWith(".map") && !f.startsWith("BrowserLiveView")
+        )
 
         if (jsFiles.length > 0) {
           const sampleFile = join(assetsPath, jsFiles[0])
@@ -182,7 +185,10 @@ describe("Build Output Tests", () => {
       const assetsPath = join(buildDir, "assets")
       if (existsSync(assetsPath)) {
         const files = readdirSync(assetsPath)
-        const jsFiles = files.filter(f => f.endsWith(".js") && !f.endsWith(".map"))
+        // The lazy-loaded live view chunk bundles the vendored DCV SDK, which is unminified and large.
+        const jsFiles = files.filter(
+          f => f.endsWith(".js") && !f.endsWith(".map") && !f.startsWith("BrowserLiveView")
+        )
 
         // Check that individual chunks are reasonably sized (not too large)
         jsFiles.forEach(file => {

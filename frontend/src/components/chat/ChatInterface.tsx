@@ -13,6 +13,7 @@ import { submitFeedback } from "@/services/feedbackService"
 import { useAuth } from "react-oidc-context"
 import { useDefaultTool } from "@/hooks/useToolRenderer"
 import { ToolCallDisplay } from "./ToolCallDisplay"
+import { BrowserPanel } from "./BrowserPanel"
 
 export default function ChatInterface() {
   const [messages, setMessages] = useState<Message[]>([])
@@ -26,6 +27,7 @@ export default function ChatInterface() {
 
   // Ref for message container to enable auto-scrolling
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const atBottomRef = useRef(true)
 
   // Aborts the streaming request when the user clicks Stop
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -83,12 +85,15 @@ export default function ChatInterface() {
     loadConfig()
   }, [])
 
+  // Follow the stream only while the user is at the bottom.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
+    if (atBottomRef.current) messagesEndRef.current?.scrollIntoView({ block: "end" })
   }, [messages])
 
   const sendMessage = async (userMessage: string) => {
     if (!userMessage.trim() || !client) return
+
+    atBottomRef.current = true
 
     // Clear any previous errors
     setError(null)
@@ -130,6 +135,7 @@ export default function ChatInterface() {
       }
 
       const segments: MessageSegment[] = []
+      let liveViewUrl: string | undefined
 
       const updateMessage = () => {
         // Build content from text segments for backward compat
@@ -145,6 +151,7 @@ export default function ChatInterface() {
             ...updated[updated.length - 1],
             content,
             segments: [...segments],
+            liveViewUrl,
           }
           return updated
         })
@@ -193,6 +200,15 @@ export default function ChatInterface() {
               tc.input += event.input
             }
             updateMessage()
+            break
+          }
+          case "tool_stream": {
+            // One live view per turn: keep the first URL.
+            const url = (event.data as { live_view_url?: string } | undefined)?.live_view_url
+            if (url && !liveViewUrl) {
+              liveViewUrl = url
+              updateMessage()
+            }
             break
           }
           case "tool_result": {
@@ -327,66 +343,38 @@ export default function ChatInterface() {
   const isInitialState = messages.length === 0
 
   // Check if there are any assistant messages
+  const lastMessage = messages[messages.length - 1]
+  const liveViewUrl = lastMessage?.role === "assistant" ? lastMessage.liveViewUrl : undefined
   const hasAssistantMessages = messages.some(message => message.role === "assistant")
 
   return (
-    <div className="flex flex-col h-screen w-full">
-      {/* Fixed header */}
-      <div className="flex-none">
-        <ChatHeader onNewChat={startNewChat} canStartNewChat={hasAssistantMessages} />
-        {error && (
-          <div className="bg-red-50 border-l-4 border-red-500 p-4 mx-4 mt-2">
-            <p className="text-sm text-red-700">{error}</p>
-          </div>
-        )}
-      </div>
-
-      {/* Conditional layout based on whether there are messages */}
-      {isInitialState ? (
-        // Initial state - input in the middle
-        <>
-          {/* Empty space above */}
-          <div className="grow" />
-
-          {/* Centered welcome message */}
-          <div className="text-center mb-6">
-            <h2 className="text-2xl font-bold text-gray-800">Welcome to FAST Chat</h2>
-            <p className="text-gray-600 mt-2">Ask me anything to get started</p>
-          </div>
-
-          {/* Centered input */}
-          <div className="px-4 mb-16 max-w-4xl mx-auto w-full">
-            <ChatInput
-              input={input}
-              setInput={setInput}
-              handleSubmit={handleSubmit}
-              isLoading={isLoading}
-              onStop={handleStop}
-              stopDisabled={!streamStarted}
-            />
-          </div>
-
-          {/* Empty space below */}
-          <div className="grow" />
-        </>
-      ) : (
-        // Chat in progress - normal layout
-        <>
-          {/* Scrollable message area */}
-          <div className="grow overflow-hidden">
-            <div className="max-w-4xl mx-auto w-full h-full">
-              <ChatMessages
-                messages={messages}
-                messagesEndRef={messagesEndRef}
-                sessionId={sessionId}
-                onFeedbackSubmit={handleFeedbackSubmit}
-              />
+    <div className="flex h-screen w-full">
+      <div className="flex flex-col h-screen min-w-[480px] grow">
+        {/* Fixed header */}
+        <div className="flex-none">
+          <ChatHeader onNewChat={startNewChat} canStartNewChat={hasAssistantMessages} />
+          {error && (
+            <div className="bg-red-50 border-l-4 border-red-500 p-4 mx-4 mt-2">
+              <p className="text-sm text-red-700">{error}</p>
             </div>
-          </div>
+          )}
+        </div>
 
-          {/* Fixed input area at bottom */}
-          <div className="flex-none">
-            <div className="max-w-4xl mx-auto w-full">
+        {/* Conditional layout based on whether there are messages */}
+        {isInitialState ? (
+          // Initial state - input in the middle
+          <>
+            {/* Empty space above */}
+            <div className="grow" />
+
+            {/* Centered welcome message */}
+            <div className="text-center mb-6">
+              <h2 className="text-2xl font-bold text-gray-800">Welcome to FAST Chat</h2>
+              <p className="text-gray-600 mt-2">Ask me anything to get started</p>
+            </div>
+
+            {/* Centered input */}
+            <div className="px-4 mb-16 max-w-4xl mx-auto w-full">
               <ChatInput
                 input={input}
                 setInput={setInput}
@@ -396,9 +384,45 @@ export default function ChatInterface() {
                 stopDisabled={!streamStarted}
               />
             </div>
-          </div>
-        </>
-      )}
+
+            {/* Empty space below */}
+            <div className="grow" />
+          </>
+        ) : (
+          // Chat in progress - normal layout
+          <>
+            {/* Scrollable message area */}
+            <div className="grow overflow-hidden">
+              <div className="max-w-4xl mx-auto w-full h-full">
+                <ChatMessages
+                  messages={messages}
+                  messagesEndRef={messagesEndRef}
+                  sessionId={sessionId}
+                  onScroll={el => {
+                    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+                  }}
+                  onFeedbackSubmit={handleFeedbackSubmit}
+                />
+              </div>
+            </div>
+
+            {/* Fixed input area at bottom */}
+            <div className="flex-none">
+              <div className="max-w-4xl mx-auto w-full">
+                <ChatInput
+                  input={input}
+                  setInput={setInput}
+                  handleSubmit={handleSubmit}
+                  isLoading={isLoading}
+                  onStop={handleStop}
+                  stopDisabled={!streamStarted}
+                />
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+      <BrowserPanel url={liveViewUrl} isStreaming={isLoading} segments={lastMessage?.segments} />
     </div>
   )
 }

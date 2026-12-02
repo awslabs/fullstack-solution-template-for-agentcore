@@ -24,6 +24,7 @@ export interface Message {
   segments?: MessageSegment[]
   /** True when the user stopped the response before it finished. */
   stopped?: boolean
+  liveViewUrl?: string
 }
 
 // Define chat session types

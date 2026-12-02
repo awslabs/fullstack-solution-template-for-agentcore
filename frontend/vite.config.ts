@@ -4,14 +4,42 @@
 import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 import path from "path"
+import { viteStaticCopy } from "vite-plugin-static-copy"
+
+// Vendored DCV SDK shipped inside bedrock-agentcore (used by the browser live view)
+const dcvSdkDir = path.resolve(
+  __dirname,
+  "node_modules/bedrock-agentcore/dist/src/tools/browser/live-view/nice-dcv-web-client-sdk"
+)
+// Path segments above dcvjs-esm/ and dcv-ui/ to drop so they land at the build root
+const dcvStripBase = dcvSdkDir.split(path.sep).length - __dirname.split(path.sep).length
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    viteStaticCopy({
+      targets: [
+        {
+          src: path.resolve(dcvSdkDir, "dcvjs-esm"),
+          dest: "nice-dcv-web-client-sdk",
+          rename: { stripBase: dcvStripBase },
+        },
+        {
+          src: path.resolve(dcvSdkDir, "dcv-ui"),
+          dest: "nice-dcv-web-client-sdk",
+          rename: { stripBase: dcvStripBase },
+        },
+      ],
+    }),
+  ],
 
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // Bare specifiers imported by the DCV live view
+      dcv: path.resolve(dcvSdkDir, "dcvjs-esm/dcv.js"),
+      "dcv-ui": path.resolve(dcvSdkDir, "dcv-ui/dcv-ui.js"),
     },
   },
 

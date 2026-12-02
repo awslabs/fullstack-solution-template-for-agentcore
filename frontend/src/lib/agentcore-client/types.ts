@@ -32,6 +32,7 @@ export type StreamEvent =
   | { type: "text"; content: string }
   | { type: "tool_use_start"; toolUseId: string; name: string }
   | { type: "tool_use_delta"; toolUseId: string; input: string }
+  | { type: "tool_stream"; toolUseId: string; data: unknown }
   | { type: "tool_result"; toolUseId: string; result: string }
   | { type: "ui_resource"; toolUseId: string; ui: UiResource }
   | { type: "message"; role: string; content: unknown[] }

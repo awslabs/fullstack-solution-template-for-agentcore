@@ -12,7 +12,7 @@ Your agent sends streaming events in SSE format. This guide explains how to inte
    - For **LangGraph agents**: `frontend/src/lib/agentcore-client/parsers/langgraph.ts`
    - For **Bedrock Converse (generic)**: `frontend/src/lib/agentcore-client/parsers/converse.ts` — parses raw Bedrock Converse stream events
    - For **other agent frameworks**: Create a new parser and register it in `frontend/src/lib/agentcore-client/client.ts`
-3. **Parsers emit typed `StreamEvent`s** (text, tool_use_start, tool_use_delta, tool_result, message, result, lifecycle)
+3. **Parsers emit typed `StreamEvent`s** (text, tool_use_start, tool_use_delta, tool_stream, tool_result, message, result, lifecycle)
 4. **`ChatInterface.tsx`** handles events and builds message segments (interleaved text + tool calls)
 5. **`ChatMessage.tsx`** renders segments inline with markdown formatting and tool call components
 
