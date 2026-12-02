@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Stop streaming** — a Stop button ends a streaming reply in the chat and asks the Strands patterns to stop the agent. See `docs/STOP_STREAMING.md`.
+- **MCP Apps** — `strands-single-agent` and `agui-strands-agent` show the interactive page of MCP tools that declare `_meta.ui.resourceUri`, including tools behind a Gateway MCP server target. The chat renders it in a sandboxed iframe, themed like the chat. See [docs/MCP_APPS.md](docs/MCP_APPS.md)
+- **QR code example target (optional)** — `backend.qr_code_target.enabled` (default `false`) hosts a QR code MCP server with an MCP Apps page on AgentCore Runtime behind a Gateway MCP server target (CDK only). Written for FAST with the MCP Apps `qr-server` example as a reference for the tool interface; no source file or page markup from it is included. See [docs/MCP_APPS.md](docs/MCP_APPS.md)
 
 ### Changed
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChunkParser } from "../types"
+import { toUiResourceEvent } from "@/lib/mcp-apps"
 
 /**
  * Parses SSE chunks from AG-UI 1.0 agents (ag-ui-strands, ag-ui-langgraph).
@@ -67,6 +68,12 @@ export const parseAguiChunk: ChunkParser = (line, callback) => {
         })
         break
 
+      case "ACTIVITY_SNAPSHOT": {
+        const event = json.activityType === "mcp-apps" && toUiResourceEvent(json.content)
+        if (event) callback(event)
+        break
+      }
+
       case "RUN_FINISHED":
         callback({ type: "result", stopReason: "end_turn" })
         callback({ type: "lifecycle", event: "run_finished" })
@@ -103,7 +110,6 @@ export const parseAguiChunk: ChunkParser = (line, callback) => {
       case "REASONING_MESSAGE_CONTENT":
       case "REASONING_MESSAGE_END":
       case "REASONING_END":
-      case "ACTIVITY_SNAPSHOT":
       case "ACTIVITY_DELTA":
       case "CUSTOM":
       case "RAW":

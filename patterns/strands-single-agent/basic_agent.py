@@ -17,6 +17,7 @@ from strands.models import BedrockModel
 from tools.gateway import create_gateway_mcp_client
 from tools.mcp_registry import build_registry_mcp_clients, is_discovery_enabled
 from utils.auth import extract_user_id_from_context
+from utils.mcp_apps import McpApps, answer_proxied_request
 from utils.run_cancellation import cancel_run, running
 
 from tools.code_interpreter import StrandsCodeInterpreterTools
@@ -83,7 +84,7 @@ def _create_session_manager(
     )
 
 
-def create_strands_agent(user_id: str, session_id: str) -> Agent:
+def create_strands_agent(user_id: str, session_id: str) -> tuple[Agent, McpApps]:
     """Create a Strands agent with Gateway tools, memory, and Code Interpreter."""
 
     bedrock_model = BedrockModel(
@@ -115,14 +116,18 @@ def create_strands_agent(user_id: str, session_id: str) -> Agent:
                 "[MCP-REGISTRY] Registry discovery failed; continuing without registry tools"
             )
 
-    return Agent(
+    # MCP Apps: shows the pages of Gateway tools that have one (utils/mcp_apps.py).
+    apps = McpApps({"gateway": gateway_client})
+    agent = Agent(
         name="strands_agent",
         system_prompt=SYSTEM_PROMPT,
         tools=tools,
         model=bedrock_model,
         session_manager=session_manager,
+        hooks=[apps],
         trace_attributes={"user.id": user_id, "session.id": session_id},
     )
+    return agent, apps
 
 
 @app.entrypoint
@@ -142,6 +147,17 @@ async def invocations(payload, context: RequestContext):
         yield {"cancelled": True}
         return
 
+    # An MCP Apps page asks to read a page or call a tool: answer without the model.
+    if payload.get("action") == "mcp_proxy":
+        user_id = extract_user_id_from_context(context)
+        gateway_client = create_gateway_mcp_client(user_id)
+        with gateway_client:
+            result = await answer_proxied_request(
+                {"gateway": gateway_client}, payload.get("request"), user_id
+            )
+        yield {"mcpResult": result}
+        return
+
     if not all([user_query, session_id]):
         yield {
             "status": "error",
@@ -152,11 +168,13 @@ async def invocations(payload, context: RequestContext):
     user_id = None
     try:
         user_id = extract_user_id_from_context(context)
-        agent = create_strands_agent(user_id, session_id)
+        agent, apps = create_strands_agent(user_id, session_id)
         running[(user_id, session_id)] = agent
 
         async for event in agent.stream_async(user_query):
             yield json.loads(json.dumps(dict(event), default=str))
+            for page in apps.pop_pages():
+                yield {"mcpApp": page}
 
     except Exception as e:
         logger.exception("Agent run failed")

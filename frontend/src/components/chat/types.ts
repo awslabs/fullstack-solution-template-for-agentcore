@@ -1,3 +1,5 @@
+import type { UiResource } from "@/lib/agentcore-client/types"
+
 // Define message types
 export type MessageRole = "user" | "assistant"
 
@@ -8,6 +10,7 @@ export interface ToolCall {
   name: string
   input: string
   result?: string
+  ui?: UiResource
   status: ToolCallStatus
 }
 

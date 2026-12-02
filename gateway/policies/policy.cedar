@@ -40,7 +40,12 @@
 
 permit(
   principal is AgentCore::OAuthUser,
-  action == AgentCore::Action::"sample-tool-target___text_analysis_tool",
+  action in [
+    // QR code example (backend.qr_code_target); CDK drops these lines when it is off.
+    AgentCore::Action::"qr-code-target___generate_qr",
+    AgentCore::Action::"qr-code-target___render_qr",
+    AgentCore::Action::"sample-tool-target___text_analysis_tool"
+  ],
   resource == AgentCore::Gateway::"{{GATEWAY_ARN}}"
 )
 when {

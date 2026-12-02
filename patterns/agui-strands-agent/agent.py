@@ -4,9 +4,21 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 
-from ag_ui.core import RunAgentInput, RunErrorEvent
-from ag_ui_strands import StrandsAgent, StrandsAgentConfig
+from ag_ui.core import (
+    ActivitySnapshotEvent,
+    RunAgentInput,
+    RunErrorEvent,
+    RunFinishedEvent,
+    RunStartedEvent,
+)
+from ag_ui_strands import (
+    StrandsAgent,
+    StrandsAgentConfig,
+    ToolBehavior,
+    ToolResultContext,
+)
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
 from bedrock_agentcore.memory.integrations.strands.session_manager import (
     AgentCoreMemorySessionManager,
@@ -16,6 +28,7 @@ from strands import Agent
 from strands.models import BedrockModel
 from tools.gateway import create_gateway_mcp_client
 from utils.auth import extract_user_id_from_context
+from utils.mcp_apps import McpApps, answer_proxied_request
 from utils.run_cancellation import TrackRun, cancel_run, running
 
 from tools.code_interpreter import StrandsCodeInterpreterTools
@@ -71,12 +84,43 @@ async def invocations(payload: dict, context: RequestContext):
         yield {"cancelled": True}
         return
 
+    gateway = create_gateway_mcp_client(actor_id)
+
+    # An MCP Apps page asks to read a page or call a tool: answer without the model.
+    proxied = (input_data.forwarded_props or {}).get("__proxiedMCPRequest")
+    if proxied is not None:
+        ids = {"thread_id": input_data.thread_id, "run_id": input_data.run_id}
+        yield RunStartedEvent(**ids).model_dump(
+            mode="json", by_alias=True, exclude_none=True
+        )
+        with gateway:
+            result = await answer_proxied_request(
+                {"gateway": gateway}, proxied, actor_id
+            )
+        yield RunFinishedEvent(**ids, result=result).model_dump(
+            mode="json", by_alias=True, exclude_none=True
+        )
+        return
+
     # session_manager is supplied per-thread via the provider below, not here.
     agent = Agent(
         model=MODEL,
         system_prompt=SYSTEM_PROMPT,
-        tools=[create_gateway_mcp_client(actor_id), CODE_INTERPRETER],
+        tools=[gateway, CODE_INTERPRETER],
     )
+    # MCP Apps: shows the pages of Gateway tools that have one (utils/mcp_apps.py).
+    apps = McpApps({"gateway": gateway})
+
+    async def show_page(ctx: ToolResultContext):
+        page = apps.pages.pop(ctx.tool_use_id, None)
+        if page:
+            yield ActivitySnapshotEvent(
+                message_id=str(uuid.uuid4()),
+                activity_type="mcp-apps",
+                content=page,
+                replace=True,
+            )
+
     agui_agent = StrandsAgent(
         agent=agent,
         name="agui_strands_agent",
@@ -86,7 +130,11 @@ async def invocations(payload: dict, context: RequestContext):
             # Disable client-side replay so the session manager owns history.
             replay_history_into_strands=False,
             thread_agent_kwargs=lambda _: {
-                "hooks": [TrackRun(actor_id, input_data.thread_id)]
+                "hooks": [apps, TrackRun(actor_id, input_data.thread_id)]
+            },
+            tool_behaviors={
+                name: ToolBehavior(custom_result_handler=show_page)
+                for name in apps.page_tool_names(agent.tool_registry.registry)
             },
         ),
     )
