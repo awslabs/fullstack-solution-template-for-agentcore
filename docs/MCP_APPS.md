@@ -1,6 +1,6 @@
 # MCP Apps
 
-[MCP Apps](https://github.com/modelcontextprotocol/ext-apps) let an MCP tool return an interactive page, such as a form or a visualization, instead of text only. The `strands-single-agent` and `agui-strands-agent` patterns show the page under the tool call in the chat. This is the host side of the [2026-01-26 specification](https://github.com/modelcontextprotocol/ext-apps/blob/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/specification/2026-01-26/apps.mdx).
+[MCP Apps](https://github.com/modelcontextprotocol/ext-apps) let an MCP tool return an interactive page, such as a form or a visualization, instead of text only. The `strands-single-agent`, `agui-strands-agent` and `agui-pydantic-agent` patterns show the page under the tool call in the chat. This is the host side of the [2026-01-26 specification](https://github.com/modelcontextprotocol/ext-apps/blob/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/specification/2026-01-26/apps.mdx).
 
 ## Pieces
 
@@ -15,6 +15,8 @@ A server declares its page as a resource with MIME type `text/html;profile=mcp-a
 ## Supported patterns
 
 `strands-single-agent` and `agui-strands-agent` wire the shared module the same way: `tool_filters=MODEL_TOOL_FILTERS` on the MCP client, the `McpApps` hook on the agent, and a branch that calls `answer_proxied_request`. The agents stay basic; the logic does not live in them.
+
+`agui-pydantic-agent` does not use the shared module, because Pydantic AI covers the agent side itself: `MCPToolset` keeps app-only tools away from the model, and `AGUIAdapter` sends the `mcp-apps` `ACTIVITY_SNAPSHOT` after a page tool returns (the pattern adds the `toolCallId` the chat uses to place it). The page's requests are answered by `patterns/agui-pydantic-agent/tools/mcp_apps.py` with `MCPToolset.read_resource_for_app` and `call_tool_for_app`, under the same rules as the shared module: only `ui://` pages a tool declares, only tools visible to the app, Gateway `<target>___<name>` names resolved. Unlike the Strands patterns, the model does not get a note that the page was shown.
 
 ## Gateway servers
 

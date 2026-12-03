@@ -27,7 +27,6 @@ import logging
 import os
 
 from pydantic_ai.mcp import MCPToolset
-from pydantic_ai.toolsets import AbstractToolset
 from utils.auth import get_gateway_access_token
 from utils.ssm import get_ssm_parameter
 
@@ -37,7 +36,7 @@ logger = logging.getLogger(__name__)
 # ========================================
 # APPROACH 1 (Active): Direct Cognito call with user identity
 # ========================================
-def create_gateway_toolset(user_id: str) -> AbstractToolset:
+def create_gateway_toolset(user_id: str) -> MCPToolset:
     """Create a Pydantic AI MCP toolset for AgentCore Gateway with user identity propagation.
 
     The user_id is passed to get_gateway_access_token() which includes it as
@@ -46,7 +45,10 @@ def create_gateway_toolset(user_id: str) -> AbstractToolset:
     enabling Cedar policy evaluation at the Gateway.
 
     The agent is built per request (see agent.py), so a fresh token is fetched on
-    every invocation. Gateway tools are exposed to the model as ``gateway_<name>``.
+    every invocation. agent.py exposes the tools to the model as ``gateway_<name>``;
+    MCP Apps pages call them by their own name through this unprefixed toolset.
+    Tools whose ``_meta.ui.visibility`` leaves out ``"model"`` stay hidden from the
+    model, and the toolset id ``gateway`` is the MCP Apps ``serverId``.
 
     Args:
         user_id (str): The authenticated user's ID for identity propagation.
@@ -60,12 +62,11 @@ def create_gateway_toolset(user_id: str) -> AbstractToolset:
     gateway_url = get_ssm_parameter(f"/{stack_name}/gateway_url")
     logger.info("[GATEWAY] URL: %s", gateway_url)
 
-    toolset = MCPToolset(
+    return MCPToolset(
         gateway_url,
         id="gateway",
         headers={"Authorization": f"Bearer {get_gateway_access_token(user_id)}"},
     )
-    return toolset.prefixed("gateway")
 
 
 # ========================================
@@ -86,7 +87,7 @@ def create_gateway_toolset(user_id: str) -> AbstractToolset:
 #     return access_token
 #
 #
-# def create_gateway_toolset() -> AbstractToolset:
+# def create_gateway_toolset() -> MCPToolset:
 #     """Create a Pydantic AI MCP toolset for AgentCore Gateway with pure M2M authentication.
 #
 #     No user identity propagation — the M2M token carries only machine credentials.
@@ -101,9 +102,8 @@ def create_gateway_toolset(user_id: str) -> AbstractToolset:
 #     gateway_url = get_ssm_parameter(f"/{stack_name}/gateway_url")
 #     logger.info("[GATEWAY] URL: %s", gateway_url)
 #
-#     toolset = MCPToolset(
+#     return MCPToolset(
 #         gateway_url,
 #         id="gateway",
 #         headers={"Authorization": f"Bearer {_fetch_gateway_token()}"},
 #     )
-#     return toolset.prefixed("gateway")
