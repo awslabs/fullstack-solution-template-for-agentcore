@@ -33,6 +33,10 @@ backend:
     enabled: false        # Default off. Set true to activate discovery + auto-connect.
     registry_id: ""       # ARN or id of the AWS Agent Registry. Required when enabled.
 
+  # Example MCP server (QR codes) with an MCP Apps page, as a Gateway MCP server target (docs/MCP_APPS.md).
+  qr_code_target:
+    enabled: false        # Default off. Adds a second Runtime and a container image.
+
   # VPC configuration - required when network_mode is VPC
   # Your VPC must have the necessary VPC endpoints for AWS services.
   # See docs/DEPLOYMENT.md for the full list of required VPC endpoints.

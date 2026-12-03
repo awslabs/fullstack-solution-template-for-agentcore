@@ -6,6 +6,7 @@ interface ChatMessagesProps {
   messages: Message[]
   messagesEndRef: RefObject<HTMLDivElement | null>
   sessionId: string
+  onScroll: (el: HTMLDivElement) => void
   onFeedbackSubmit: (
     messageContent: string,
     feedbackType: "positive" | "negative",
@@ -17,10 +18,12 @@ export function ChatMessages({
   messages,
   messagesEndRef,
   sessionId,
+  onScroll,
   onFeedbackSubmit,
 }: ChatMessagesProps) {
   return (
     <div
+      onScroll={e => onScroll(e.currentTarget)}
       className={`h-full p-4 space-y-4 w-full ${
         messages.length > 0 ? "overflow-y-auto" : "overflow-hidden"
       }`}

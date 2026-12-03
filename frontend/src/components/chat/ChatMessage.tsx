@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { ThumbsUp, ThumbsDown } from "lucide-react"
+import { ThumbsUp, ThumbsDown, Square } from "lucide-react"
 import { Message } from "./types"
 import { FeedbackDialog } from "./FeedbackDialog"
 import { getToolRenderer } from "@/hooks/useToolRenderer"
@@ -57,6 +57,7 @@ export function ChatMessage({
               args: seg.toolCall.input,
               status: seg.toolCall.status,
               result: seg.toolCall.result,
+              ui: seg.toolCall.ui,
             })}
           </div>
         )
@@ -77,6 +78,13 @@ export function ChatMessage({
       >
         {message.role === "assistant" ? renderAssistantContent() : message.content}
       </div>
+
+      {message.stopped && (
+        <div className="flex items-center gap-1 mt-1 px-1 text-xs text-gray-500">
+          <Square size={10} className="fill-current" />
+          <span>Response stopped</span>
+        </div>
+      )}
 
       {/* Timestamp and Feedback buttons for assistant messages */}
       <div className="flex items-center gap-2 mt-1 px-1">

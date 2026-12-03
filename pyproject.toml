@@ -33,13 +33,13 @@ dependencies = [
 
 [project.optional-dependencies]
 # Development dependencies
-dev = ["pytest>=7.0.0", "ruff>=0.1.0", "mypy>=1.0.0"]
+dev = ["pytest>=7.0.0", "ruff>=0.1.0", "mypy>=1.0.0", "mcp==1.30.0", "qrcode==8.2"]
 
 # Strands agent dependencies (for local development)
 agent-strands = [
-    "strands-agents==1.16.0",
+    "strands-agents==1.68.0",
     "bedrock-agentcore[strands-agents]==1.18.1",
-    "mcp==1.28.1",
+    "mcp==1.30.0",
 ]
 
 # LangGraph agent dependencies (for local development)
@@ -48,7 +48,7 @@ agent-langgraph = [
     "langchain-aws==1.0.0",
     "langchain-mcp-adapters==0.1.13",
     "langgraph-checkpoint-aws==1.0.1",
-    "mcp==1.28.1",
+    "mcp==1.30.0",
 ]
 
 # All dependencies for local development

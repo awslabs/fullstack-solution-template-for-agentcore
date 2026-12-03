@@ -60,6 +60,8 @@ export interface AppConfig {
      * Lightweight: no DynamoDB, no UI, no per-user preferences. Defaults to disabled.
      */
     mcp_registry: McpRegistryConfig
+    /** Example MCP server (gateway/tools/qr_code) as a Gateway MCP server target. Default off. */
+    qr_code_target: { enabled: boolean }
   }
 }
 
@@ -182,6 +184,9 @@ export class ConfigManager {
           mcp_registry: {
             enabled: mcpRegistryEnabled,
             registry_id: mcpRegistryId,
+          },
+          qr_code_target: {
+            enabled: parsedConfig.backend?.qr_code_target?.enabled === true,
           },
         },
       }

@@ -29,6 +29,7 @@ import os
 from mcp.client.streamable_http import streamablehttp_client
 from strands.tools.mcp import MCPClient
 from utils.auth import get_gateway_access_token
+from utils.mcp_apps import MODEL_TOOL_FILTERS
 from utils.ssm import get_ssm_parameter
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,8 @@ def create_gateway_mcp_client(user_id: str) -> MCPClient:
             headers={"Authorization": f"Bearer {get_gateway_access_token(user_id)}"},
         ),
         prefix="gateway",
+        # MCP Apps: keeps app-only tools away from the model.
+        tool_filters=MODEL_TOOL_FILTERS,
     )
 
 
