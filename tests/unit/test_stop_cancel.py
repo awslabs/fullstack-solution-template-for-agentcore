@@ -29,11 +29,29 @@ _CASES = {
             "forwardedProps": {"action": "cancel", "message": "shown"},
         },
     ),
+    "agui-pydantic-agent": (
+        "agent",
+        {
+            "threadId": "s1",
+            "runId": "r1",
+            "messages": [],
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": {"action": "cancel", "message": "shown"},
+        },
+    ),
 }
+
+
+# Each pattern has its own requirements; skip the ones not installed here.
+_REQUIRES = {"agui-pydantic-agent": "pydantic_ai"}
 
 
 @pytest.mark.parametrize("pattern", _CASES)
 def test_cancel_request_cancels_running_agent(pattern, monkeypatch):
+    if pattern in _REQUIRES:
+        pytest.importorskip(_REQUIRES[pattern])
     module_name, payload = _CASES[pattern]
     pattern_dir = _ROOT / "patterns" / pattern
     with tempfile.TemporaryDirectory() as tmp:

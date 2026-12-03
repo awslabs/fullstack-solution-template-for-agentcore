@@ -24,7 +24,7 @@ function getParser(pattern: AgentPattern): ChunkParser {
 }
 
 // Patterns whose agent handles a cancel request; others would read it as a chat message
-const CANCEL_PATTERNS = ["strands-single-agent", "agui-strands-agent"]
+const CANCEL_PATTERNS = ["strands-single-agent", "agui-strands-agent", "agui-pydantic-agent"]
 
 export class AgentCoreClient {
   private runtimeArn: string
