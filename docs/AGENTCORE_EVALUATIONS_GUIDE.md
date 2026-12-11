@@ -24,90 +24,25 @@ This guide covers how to use Amazon Bedrock AgentCore's evaluation capabilities 
 
 ## Prerequisites
 
-- An Amazon Bedrock AgentCore runtime with a deployed agent
-- AWS credentials with permissions for:
-  - `bedrock-agentcore:*` (control and data plane)
-  - `iam:CreateRole`, `iam:AttachRolePolicy`, `iam:PutRolePolicy`, `iam:GetRole`, `iam:PassRole` (scoped to `AgentCoreEvalsSDK-*` roles)
-  - `logs:DescribeLogGroups`, `logs:FilterLogEvents`, `logs:GetLogEvents` (for evaluation result log groups)
-  - `bedrock:InvokeModel` (for LLM-as-judge evaluations)
-- Python 3.10+ with boto3
-
-> **Region availability:** Cross-region inference profiles (e.g., `us.anthropic.claude-sonnet-4-5-20250929-v1:0`) are system-defined and use an empty account ID in the ARN. Your IAM policy must include both `arn:aws:bedrock:*:*:inference-profile/*` and `arn:aws:bedrock:*::inference-profile/*` to cover account-level and system-level profiles. Check [Bedrock supported regions](https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-regions.html) for model availability.
-
-### IAM Policy Example
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "bedrock-agentcore:CreateEvaluator",
-        "bedrock-agentcore:ListEvaluators",
-        "bedrock-agentcore:GetEvaluator",
-        "bedrock-agentcore:UpdateEvaluator",
-        "bedrock-agentcore:DeleteEvaluator",
-        "bedrock-agentcore:CreateOnlineEvaluation",
-        "bedrock-agentcore:ListOnlineEvaluations",
-        "bedrock-agentcore:GetOnlineEvaluation",
-        "bedrock-agentcore:UpdateOnlineEvaluation",
-        "bedrock-agentcore:DeleteOnlineEvaluation",
-        "bedrock-agentcore:Evaluate",
-        "bedrock-agentcore:ListEvaluationResults"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "iam:CreateRole",
-        "iam:AttachRolePolicy",
-        "iam:PutRolePolicy",
-        "iam:GetRole",
-        "iam:PassRole"
-      ],
-      "Resource": "arn:aws:iam::*:role/AgentCoreEvalsSDK-*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "logs:DescribeLogGroups",
-        "logs:FilterLogEvents",
-        "logs:GetLogEvents"
-      ],
-      "Resource": "arn:aws:logs:*:*:log-group:/aws/bedrock-agentcore/evaluations/*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "bedrock:InvokeModel"
-      ],
-      "Resource": [
-        "arn:aws:bedrock:*:*:inference-profile/*",
-        "arn:aws:bedrock:*::inference-profile/*"
-      ]
-    }
-  ]
-}
-```
+- A deployed AgentCore runtime with tracing enabled and at least one completed session.
+- AWS credentials in the runtime's Region with access to the evaluation APIs and CloudWatch Logs. For online evaluation, supply a service execution role that can read the trace log group and invoke the judge model. The caller needs `iam:PassRole` for that role. See the [evaluation prerequisites and role policies](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/evaluations-prerequisites.html).
+- Python with Boto3, plus Node.js 20.12 or later for the AgentCore CLI.
 
 ---
 
 ## SDK Installation
 
-Install the AgentCore starter toolkit:
-
-```bash
-pip install bedrock-agentcore-starter-toolkit
+```sh
+python -m pip install --upgrade boto3
+npm install -g @aws/agentcore@1
 ```
 
-Initialize the evaluation client:
+The Python examples use the AWS SDK for Python (Boto3). Configure the AWS profile and Region for your deployment before running them.
 
 ```python
-from bedrock_agentcore_starter_toolkit import Evaluation
+import boto3
 
-eval_client = Evaluation(region="us-east-1")
+control_client = boto3.client("bedrock-agentcore-control")
 ```
 
 ---
@@ -119,11 +54,11 @@ Online evaluations continuously monitor your agent by sampling a percentage of l
 ```mermaid
 sequenceDiagram
     participant You
-    participant SDK as Evaluation SDK
+    participant SDK as Boto3
     participant AC as AgentCore
     participant CW as CloudWatch Logs
 
-    You->>SDK: create_online_config(agent_id, evaluators, sampling_rate)
+    You->>SDK: create_online_evaluation_config(...)
     SDK->>AC: CreateOnlineEvaluationConfig
     AC-->>SDK: config_id, execution_status
     SDK-->>You: Config created ✓
@@ -134,217 +69,87 @@ sequenceDiagram
         AC->>CW: Write evaluation results
     end
 
-    You->>SDK: list_online_configs()
+    You->>SDK: list_online_evaluation_configs()
     SDK->>AC: ListOnlineEvaluationConfigs
     AC-->>You: configs[]
 ```
 
 ### Create an Online Evaluation Config
 
-Use this when you want to start continuously monitoring your agent's quality in a given environment.
-
-> **Note:** `auto_create_execution_role=True` is what triggers automatic IAM role creation. The SDK creates a role named `AgentCoreEvalsSDK-{region}-{hash}` with permissions to read your agent's CloudWatch logs and invoke Bedrock models for LLM-as-judge scoring.
+Set `EVALUATION_ROLE_ARN` to the service execution role ARN, `TRACE_LOG_GROUP` to the CloudWatch log group that receives the runtime's spans, and `OTEL_SERVICE_NAME` to the `service.name` attribute in those spans.
 
 ```python
-from bedrock_agentcore_starter_toolkit import Evaluation
+import os
 
-eval_client = Evaluation(region="us-east-1")
-
-# agent_id is the last segment of your runtime ARN
-# e.g., "my-agent-abc123" from "arn:aws:bedrock-agentcore:us-east-1:123456789:runtime/my-agent-abc123"
-agent_id = "my-agent-abc123"  # Replace with your actual agent ID
-
-response = eval_client.create_online_config(
-    agent_id=agent_id,
-    config_name="production_eval",
-    sampling_rate=10.0,                    # Evaluate 10% of sessions
-    evaluator_list=[
-        "Builtin.Helpfulness",
-        "Builtin.Correctness",
-        "Builtin.GoalSuccessRate",
-    ],
-    config_description="Production evaluation with core metrics",
-    auto_create_execution_role=True,       # Creates IAM role automatically
-    enable_on_create=True,                 # Start evaluating immediately
+response = control_client.create_online_evaluation_config(
+    onlineEvaluationConfigName="production_eval",
+    evaluationExecutionRoleArn=os.environ["EVALUATION_ROLE_ARN"],
+    rule={"samplingConfig": {"samplingPercentage": 10.0}},
+    dataSourceConfig={"cloudWatchLogs": {
+        "logGroupNames": [os.environ["TRACE_LOG_GROUP"]],
+        "serviceNames": [os.environ["OTEL_SERVICE_NAME"]],
+    }},
+    evaluators=[{"evaluatorId": "Builtin.Helpfulness"}, {"evaluatorId": "Builtin.Correctness"}],
+    enableOnCreate=True,
 )
-
-config_id = response["onlineEvaluationConfigId"]  # Save this — you'll need it to query metrics
-print(f"Created config: {config_id}")
-print(f"Status: {response['executionStatus']}")
+config_id = response["onlineEvaluationConfigId"]
 ```
 
-> **Timing:** Config creation typically completes in 10–30 seconds. Evaluation results start appearing in CloudWatch 2–5 minutes after your agent handles its next session.
-
-### Enable / Disable an Online Evaluation
-
-Use this to temporarily pause evaluations without losing the configuration (e.g., during maintenance windows or cost control).
+### Pause, resume, or change sampling
 
 ```python
-# Disable evaluation (pause without deleting)
-eval_client.update_online_config(
-    config_id="your-config-id",  # Replace with actual config ID
-    execution_status="DISABLED"
+control_client.update_online_evaluation_config(
+    onlineEvaluationConfigId=config_id, executionStatus="DISABLED"
 )
-
-# Re-enable evaluation
-eval_client.update_online_config(
-    config_id="your-config-id",
-    execution_status="ENABLED"
+# Resume with a 5% sample.
+control_client.update_online_evaluation_config(
+    onlineEvaluationConfigId=config_id, executionStatus="ENABLED",
+    rule={"samplingConfig": {"samplingPercentage": 5.0}},
 )
 ```
 
-### Update Sampling Rate
-
-Use this to adjust cost vs. coverage tradeoff without recreating the config.
+### List and delete configurations
 
 ```python
-eval_client.update_online_config(
-    config_id="your-config-id",
-    sampling_rate=5.0  # Reduce to 5% for cost savings
-)
+pages = control_client.get_paginator("list_online_evaluation_configs").paginate()
+for page in pages:
+    for config in page["onlineEvaluationConfigs"]:
+        print(config["onlineEvaluationConfigId"], config["executionStatus"])
 ```
 
-### List All Configs
+When you finish using a configuration, delete it by ID.
 
 ```python
-configs = eval_client.list_online_configs()
-for config in configs.get("onlineEvaluationConfigs", []):
-    print(f"{config['onlineEvaluationConfigName']}: {config['executionStatus']} "
-          f"(sampling: {config.get('samplingRate', 'N/A')}%)")
-```
-
-### Delete a Config
-
-```python
-eval_client.delete_online_config(config_id="your-config-id")
+control_client.delete_online_evaluation_config(onlineEvaluationConfigId=config_id)
 ```
 
 ---
 
 ## On-Demand Evaluations
 
-On-demand evaluations let you evaluate a specific session immediately and get results back synchronously. The SDK retrieves the session's traces from AgentCore Observability automatically.
+The AgentCore CLI retrieves the session's spans from CloudWatch and runs each requested evaluator synchronously. Use the runtime ID from the last segment of the runtime ARN and a session ID from an invocation. To evaluate multiple sessions, supply multiple IDs after `--session-ids`.
 
-```mermaid
-sequenceDiagram
-    participant You
-    participant SDK as Evaluation SDK
-    participant Obs as Observability
-    participant AC as AgentCore
-
-    You->>SDK: eval_client.run(agent_id, session_id, evaluators)
-    SDK->>Obs: Retrieve session traces & spans
-    Obs-->>SDK: trace_data
-    SDK->>AC: Evaluate(spans, evaluator_id)
-    AC->>AC: Run LLM-as-judge
-    AC-->>SDK: score, label, explanation
-    SDK-->>You: Results (synchronous)
+```sh
+agentcore eval ondemand evaluate \
+  --agent "$RUNTIME_ID" --session-ids "$SESSION_ID" \
+  --evaluators Builtin.Helpfulness Builtin.Correctness --json
 ```
 
-### Evaluate a Single Session
+### Evaluate session spans with Boto3
 
-Use this to spot-check a specific conversation, debug a user-reported issue, or validate agent behavior after a prompt change.
-
-> **Timing:** Each evaluator takes 5–15 seconds per session. Running 3 evaluators on one session typically completes in 15–45 seconds.
+If your application already collects spans, pass the full list of OpenTelemetry span documents to `evaluate`. The [on-demand evaluation walkthrough](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/getting-started-on-demand.html) shows how to download the spans for a session. Save the list as `session-spans.json` for this example.
 
 ```python
-from bedrock_agentcore_starter_toolkit import Evaluation
-
-eval_client = Evaluation(region="us-east-1")
-
-agent_id = "my-agent-abc123"      # Replace with your actual agent ID
-session_id = "session-456"         # Replace with actual session ID
-
-# Run one or more evaluators against a session
-results = eval_client.run(
-    agent_id=agent_id,
-    session_id=session_id,
-    evaluators=["Builtin.Helpfulness", "Builtin.Correctness"]
-)
-
-for result in results.results:
-    print(f"Evaluator: {result.evaluator_name}")
-    print(f"  Score:       {result.value:.2f}")
-    print(f"  Label:       {result.label}")
-    print(f"  Explanation: {result.explanation}")
-    if hasattr(result, 'token_usage') and result.token_usage:
-        print(f"  Tokens:      {result.token_usage}")
-    print()
-```
-
-### Evaluate Using the Low-Level boto3 API
-
-Use this when you need fine-grained control — for example, evaluating specific spans rather than an entire session, or when you've already retrieved spans yourself.
-
-```python
+import json
 import boto3
 
-bedrock_agentcore = boto3.client("bedrock-agentcore")
-
-response = bedrock_agentcore.evaluate(
-    evaluatorId="Builtin.Helpfulness",
-    evaluationInput={
-        "sessionSpans": [
-            {
-                "traceId": "abc123",
-                "spanId": "def456",
-                "name": "agent_response",
-                "startTimeUnixNano": 1708128000000000000,
-                "endTimeUnixNano": 1708128001000000000,
-                "attributes": {
-                    "session.id": "session-456"
-                },
-                "status": {"code": "OK"},
-                "scope": {"name": "bedrock-agentcore"}
-            }
-        ]
-    },
-    evaluationTarget={
-        "traceIds": ["abc123"],    # Optional: scope to specific traces
-        "spanIds": ["def456"]      # Optional: scope to specific spans
-    }
+with open("session-spans.json", encoding="utf-8") as source:
+    spans = json.load(source)
+response = boto3.client("bedrock-agentcore").evaluate(
+    evaluatorId="Builtin.Helpfulness", evaluationInput={"sessionSpans": spans}
 )
-
-for result in response.get("evaluationResults", []):
-    print(f"Score: {result['value']}, Label: {result['label']}")
-    print(f"Explanation: {result['explanation']}")
-```
-
-### Batch Evaluation (Multiple Sessions)
-
-Use this to evaluate a set of sessions after a prompt change or deployment, to compare before/after quality.
-
-> **Timing:** Batch evaluation is sequential — expect ~10 seconds per session per evaluator. Evaluating 10 sessions with 2 evaluators takes roughly 3–4 minutes.
-
-```python
-agent_id = "my-agent-abc123"
-session_ids = ["session-001", "session-002", "session-003"]  # Replace with actual IDs
-evaluators = ["Builtin.Helpfulness", "Builtin.Correctness"]
-
-all_results = []
-for session_id in session_ids:
-    try:
-        results = eval_client.run(
-            agent_id=agent_id,
-            session_id=session_id,
-            evaluators=evaluators
-        )
-        all_results.append({
-            "session_id": session_id,
-            "results": [
-                {
-                    "evaluator": r.evaluator_name,
-                    "score": r.value,
-                    "label": r.label,
-                    "explanation": r.explanation
-                }
-                for r in results.results
-            ]
-        })
-    except Exception as e:
-        print(f"Failed to evaluate {session_id}: {e}")
-
-print(f"Evaluated {len(all_results)} sessions successfully")
+for result in response["evaluationResults"]:
+    print(result.get("value"), result.get("label"), result.get("explanation"))
 ```
 
 ---
@@ -411,9 +216,9 @@ Use this matrix to decide which evaluators to enable based on your use case:
 ### Listing Available Evaluators Programmatically
 
 ```python
-evaluators = eval_client.list_evaluators()
-for evaluator in evaluators.get("evaluatorSummaries", []):
-    print(f"{evaluator['evaluatorId']}: {evaluator.get('evaluatorName', '')}")
+for page in control_client.get_paginator("list_evaluators").paginate():
+    for evaluator in page["evaluators"]:
+        print(evaluator["evaluatorId"], evaluator["evaluatorName"])
 ```
 
 ---
@@ -509,29 +314,9 @@ evaluator_id = evaluator_arn.split("/")[-1]
 print(f"Created custom evaluator: {evaluator_id}")
 ```
 
-### Create a Custom Evaluator (Starter Toolkit SDK)
-
-```python
-import json
-from bedrock_agentcore_starter_toolkit import Evaluation
-
-eval_client = Evaluation(region="us-east-1")
-
-# Load config from JSON file (see config format below)
-with open("custom_evaluator_config.json") as f:
-    evaluator_config = json.load(f)
-
-custom_evaluator = eval_client.create_evaluator(
-    name="domain_accuracy",
-    level="TRACE",
-    description="Evaluates domain-specific accuracy for financial queries",
-    config=evaluator_config
-)
-```
-
 ### Custom Evaluator Config JSON Format
 
-Save this as `custom_evaluator_config.json` for use with the Starter Toolkit SDK or AWS CLI:
+Save this as `custom_evaluator_config.json` and pass it to `aws bedrock-agentcore-control create-evaluator` with `--evaluator-config file://custom_evaluator_config.json`:
 
 ```json
 {
@@ -599,7 +384,7 @@ Online evaluation results are written to CloudWatch Logs at:
 /aws/bedrock-agentcore/evaluations/results/{config-id}
 ```
 
-> **Note:** The log group name uses the config ID (e.g., `a1b2c3d4-...`), not the config name. You can find the config ID from `create_online_config()` response or `list_online_configs()`.
+> **Note:** The log group name uses the config ID (e.g., `a1b2c3d4-...`), not the config name. You can find the config ID from `create_online_config()` response or `list_online_evaluation_configs()`.
 
 Each log event contains a JSON object with OpenTelemetry-style attributes:
 
@@ -982,7 +767,7 @@ print(improvement["improvedPrompt"])
 
 ## Retrieving Sessions, Traces & Spans (Observability)
 
-The `bedrock-agentcore-starter-toolkit` includes an Observability client that retrieves session data (traces and spans) from AgentCore. This is useful for building session explorers, trace viewers, and feeding data into evaluations.
+AgentCore Runtime emits OpenTelemetry spans to CloudWatch. Use the session ID to correlate traces from the same conversation.
 
 ### Session / Trace / Span Hierarchy
 
@@ -1003,100 +788,16 @@ Session (conversation)
     └── Span: agent_response
 ```
 
-### Initialize the Observability Client
+### Retrieve trace records
 
-```python
-from bedrock_agentcore_starter_toolkit import Observability
+For a runtime deployed from an AgentCore CLI project, run these commands from the project directory. Set `RUNTIME_NAME` to its logical name and select a trace ID from the list.
 
-agent_id = "my-agent-abc123"  # Replace with your actual agent ID
-obs_client = Observability(agent_id=agent_id, region="us-east-1")
+```sh
+agentcore traces runtime list --name "$RUNTIME_NAME" --since 1h
+agentcore traces runtime get "$TRACE_ID" --name "$RUNTIME_NAME" --since 1h --output trace.json
 ```
 
-### List Traces and Spans for a Session
-
-Use this to inspect what happened during a specific conversation — which tools were called, how long each step took, and whether any errors occurred.
-
-```python
-trace_data = obs_client.list(session_id="session-456")  # Replace with actual session ID
-
-# trace_data.traces → dict: {trace_id: [list of spans]}
-# trace_data.spans  → flat list of all spans across all traces
-# trace_data.start_time → session start time in nanoseconds
-
-print(f"Traces: {len(trace_data.traces)}")
-print(f"Total spans: {len(trace_data.spans)}")
-
-for trace_id, spans in trace_data.traces.items():
-    print(f"\nTrace {trace_id}: {len(spans)} spans")
-    for span in sorted(spans, key=lambda s: s.start_time_unix_nano or 0):
-        print(f"  {span.span_name} ({span.duration_ms}ms) "
-              f"parent={span.parent_span_id or 'root'}")
-```
-
-### Span Properties
-
-Each span object returned by the SDK has these key properties:
-
-| Property | Type | Description |
-|---|---|---|
-| `span_id` | `str` | Unique span identifier |
-| `trace_id` | `str` | Parent trace identifier |
-| `parent_span_id` | `str \| None` | Parent span ID (`None` for root spans) |
-| `span_name` | `str` | Name of the operation (e.g., `"agent_response"`, `"tool_call"`) |
-| `start_time_unix_nano` | `int` | Start time in nanoseconds since epoch |
-| `end_time_unix_nano` | `int` | End time in nanoseconds since epoch |
-| `duration_ms` | `float` | Duration in milliseconds |
-| `status_code` | `str` | Status (`"OK"`, `"ERROR"`, `"UNSET"`) |
-| `attributes` | `dict` | OpenTelemetry attributes (model ID, token counts, etc.) |
-
-### Formatting Trace Data for Display
-
-Use this helper to convert SDK trace data into a JSON-serializable structure suitable for API responses or UI rendering.
-
-```python
-from datetime import datetime
-
-def format_session_for_display(trace_data) -> dict:
-    """Format SDK trace data into a JSON-serializable structure."""
-    formatted_traces = []
-
-    for trace_id, spans in trace_data.traces.items():
-        if not spans:
-            continue
-
-        spans.sort(key=lambda s: s.start_time_unix_nano or 0)
-
-        trace_start = min(s.start_time_unix_nano for s in spans if s.start_time_unix_nano)
-        trace_end = max(s.end_time_unix_nano for s in spans if s.end_time_unix_nano)
-
-        formatted_traces.append({
-            "traceId": trace_id,
-            "startTime": datetime.fromtimestamp(trace_start / 1e9).isoformat(),
-            "endTime": datetime.fromtimestamp(trace_end / 1e9).isoformat(),
-            "durationMs": (trace_end - trace_start) / 1e6,
-            "spans": [
-                {
-                    "spanId": s.span_id,
-                    "traceId": s.trace_id,
-                    "parentSpanId": s.parent_span_id,
-                    "name": s.span_name,
-                    "startTime": datetime.fromtimestamp(s.start_time_unix_nano / 1e9).isoformat(),
-                    "endTime": datetime.fromtimestamp(s.end_time_unix_nano / 1e9).isoformat(),
-                    "durationMs": s.duration_ms,
-                    "status": s.status_code or "UNSET",
-                    "attributes": s.attributes or {},
-                }
-                for s in spans
-            ],
-        })
-
-    formatted_traces.sort(key=lambda t: t["startTime"])
-    return {
-        "traceCount": len(formatted_traces),
-        "spanCount": len(trace_data.spans),
-        "traces": formatted_traces,
-    }
-```
+For runtimes deployed by the fullstack template, use the [CloudWatch Logs Insights example](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/getting-started-on-demand.html#download-span-logs) to retrieve the spans for a session. Group the span records by `traceId`, then match each `parentSpanId` to its parent span's `spanId` to build a trace timeline.
 
 ---
 
@@ -1136,9 +837,9 @@ With evaluation results and observability data, you can build a dashboard to mon
 ┌──────────────────────────────────────────────────────────────────┐
 │                        Backend API                               │
 │                                                                  │
-│  Evaluation SDK          CloudWatch Logs       Observability SDK │
-│  • list_online_configs   • filter_log_events   • obs.list()      │
-│  • run() (on-demand)     • (eval results)      • (traces/spans)  │
+│  AgentCore control API   CloudWatch Logs       AgentCore API     │
+│  • Evaluation configs    • Evaluation results  • Evaluate spans  │
+│                          • Traces and spans                      │
 │  • create/update/delete                                          │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -1150,9 +851,9 @@ With evaluation results and observability data, you can build a dashboard to mon
 | Summary Tiles | Aggregated CloudWatch results | Total evaluations, average score, low-score count (< 0.5), high-score count (≥ 0.8) |
 | Score Distribution | Aggregated CloudWatch results | Bar chart of scores across bins (0.0–0.2, 0.2–0.4, etc.) |
 | Per-Evaluator Metrics | Aggregated CloudWatch results | Each evaluator's average score and count, color-coded (green ≥ 0.8, yellow ≥ 0.6, red < 0.6) |
-| Session Explorer | Observability SDK | Browsable list of sessions with scores, trace counts, timestamps |
-| Trace Viewer | Observability SDK | Timeline visualization of traces and spans, showing parent-child hierarchy |
-| On-Demand Eval Panel | Evaluation SDK `run()` | Select evaluators, run against a session, display scores and explanations |
+| Session Explorer | CloudWatch Logs Insights | Browsable list of sessions with scores, trace counts, timestamps |
+| Trace Viewer | CloudWatch Logs Insights | Timeline visualization of traces and spans, showing parent-child hierarchy |
+| On-Demand Eval Panel | AgentCore `evaluate` API | Select evaluators, run against a session, display scores and explanations |
 | AI Analysis Panel | Bedrock `invoke_model` | Pattern analysis, recommendations, prompt improvement suggestions |
 
 ### Data Flow
@@ -1166,10 +867,10 @@ graph TD
     D --> F[Aggregate across configs]
     F --> G[Display summary tiles + charts + evaluator breakdown]
     
-    H[User selects session] --> I[Fetch traces via Observability SDK]
+    H[User selects session] --> I[Fetch traces via CloudWatch Logs Insights]
     I --> J[Display trace timeline viewer]
     
-    K[User clicks Run Evaluation] --> L[Call eval_client.run per evaluator]
+    K[User clicks Run Evaluation] --> L[Call Evaluate with session spans per evaluator]
     L --> M[Display scores + explanations]
     
     N[User triggers AI Analysis] --> O[Query low-scoring results from CloudWatch]
@@ -1285,14 +986,14 @@ cloudwatch_logs.put_retention_policy(
 
 Use consistent naming across your codebase:
 
-| Concept | Python (SDK) | JSON (API responses) |
+| Concept | Python variable | JSON (API responses) |
 |---|---|---|
 | Agent identifier | `agent_id` | `agentId` |
 | Config identifier | `config_id` | `onlineEvaluationConfigId` |
 | Session identifier | `session_id` | `sessionId` |
 | Evaluator identifier | `evaluator_id` | `evaluatorId` |
 
-> **Note:** The SDK uses `snake_case` for parameters. API responses from AgentCore use `camelCase`. The examples in this guide use `snake_case` for Python variables and `camelCase` when showing JSON responses.
+> **Note:** Boto3 method names use `snake_case`. Request parameters and response fields use the names in the service API, such as `onlineEvaluationConfigId`.
 
 #### Troubleshooting
 
@@ -1301,7 +1002,7 @@ Use consistent naming across your codebase:
 | No metrics appearing | Results take 2–5 min to appear | Wait and refresh; verify `executionStatus` is `ENABLED` |
 | 403 on evaluation API calls | Missing IAM permissions | Add `bedrock-agentcore:*` to your role |
 | `ResourceNotFoundException` on log group | No evaluations have run yet | Invoke your agent to generate sessions, then wait |
-| Low evaluation counts vs. session count | Sampling rate too low | Increase `sampling_rate` or generate more agent traffic |
+| Low evaluation counts vs. session count | Sampling rate too low | Increase `samplingPercentage` or generate more agent traffic |
 | `FilterLogEvents` throttled | CloudWatch 5 req/sec limit | Add pagination delays or use CloudWatch Logs Insights |
 
 ---
