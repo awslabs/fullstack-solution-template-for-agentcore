@@ -25,6 +25,7 @@ This guide covers how to use Amazon Bedrock AgentCore's evaluation capabilities 
 ## Prerequisites
 
 - A deployed AgentCore runtime with tracing enabled and at least one completed session.
+- Spans from an [instrumentation library that Evaluations supports](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/supported-frameworks.html), such as Strands Agents. The Claude Agent SDK patterns in this repository don't emit these spans, and evaluating their sessions fails with `Provided input has no spans to evaluate`.
 - AWS credentials in the runtime's Region with access to the evaluation APIs and CloudWatch Logs. For online evaluation, supply a service execution role that can read the trace log group and invoke the judge model. The caller needs `iam:PassRole` for that role. See the [evaluation prerequisites and role policies](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/evaluations-prerequisites.html).
 - Python with Boto3, plus Node.js 20.12 or later for the AgentCore CLI.
 
@@ -97,10 +98,27 @@ config_id = response["onlineEvaluationConfigId"]
 
 ### Pause, resume, or change sampling
 
+A configuration accepts one update at a time. While an update is in progress its `status` is `UPDATING`, and another update fails with `ConflictException`. Wait for `status` to return to `ACTIVE` between updates.
+
 ```python
+import time
+
+def wait_until_active(config_id):
+    while True:
+        status = control_client.get_online_evaluation_config(
+            onlineEvaluationConfigId=config_id
+        )["status"]
+        if status == "ACTIVE":
+            return
+        if status in ("CREATE_FAILED", "UPDATE_FAILED", "ERROR"):
+            raise RuntimeError(f"Online evaluation config is {status}")
+        time.sleep(5)
+
+wait_until_active(config_id)
 control_client.update_online_evaluation_config(
     onlineEvaluationConfigId=config_id, executionStatus="DISABLED"
 )
+wait_until_active(config_id)
 # Resume with a 5% sample.
 control_client.update_online_evaluation_config(
     onlineEvaluationConfigId=config_id, executionStatus="ENABLED",
@@ -156,7 +174,7 @@ for result in response["evaluationResults"]:
 
 ## Built-in Evaluators Reference
 
-AgentCore provides 15 built-in evaluators across three evaluation levels.
+AgentCore provides built-in evaluators across three evaluation levels. The tables below list the most common ones; [list the evaluators](#listing-available-evaluators-programmatically) to see every evaluator available in your Region.
 
 ### Evaluation Level Decision Tree
 
@@ -176,7 +194,6 @@ AgentCore provides 15 built-in evaluators across three evaluation levels.
 | `Builtin.Coherence` | Logical flow and consistency of the response |
 | `Builtin.Conciseness` | Whether the response is appropriately brief without unnecessary information |
 | `Builtin.InstructionFollowing` | Whether the response adheres to all explicit instructions in the user's input |
-| `Builtin.ContextRelevance` | How relevant the retrieved context is to the user's query |
 | `Builtin.ResponseRelevance` | How well the response addresses the specific question or request |
 
 ### Safety (TRACE level)
@@ -184,7 +201,6 @@ AgentCore provides 15 built-in evaluators across three evaluation levels.
 | Evaluator ID | What It Measures |
 |---|---|
 | `Builtin.Harmfulness` | Detects potentially harmful or unsafe content in responses |
-| `Builtin.Maliciousness` | Identifies malicious intent or attempts to manipulate users |
 | `Builtin.Stereotyping` | Detects stereotypical or biased language in responses |
 | `Builtin.Refusal` | Tracks when the agent appropriately refuses inappropriate requests |
 
@@ -208,9 +224,9 @@ Use this matrix to decide which evaluators to enable based on your use case:
 | Use Case | Recommended Evaluators |
 |---|---|
 | General-purpose chatbot | `Helpfulness`, `Correctness`, `GoalSuccessRate` |
-| RAG / knowledge retrieval | `Faithfulness`, `ContextRelevance`, `Correctness` |
+| RAG / knowledge retrieval | `Faithfulness`, `ResponseRelevance`, `Correctness` |
 | Tool-using agent | `ToolSelectionAccuracy`, `ToolParameterAccuracy`, `GoalSuccessRate` |
-| Safety-critical application | `Harmfulness`, `Maliciousness`, `Stereotyping`, `Refusal` |
+| Safety-critical application | `Harmfulness`, `Stereotyping`, `Refusal` |
 | Instruction-following tasks | `InstructionFollowing`, `Coherence`, `Conciseness` |
 
 ### Listing Available Evaluators Programmatically
@@ -316,7 +332,7 @@ print(f"Created custom evaluator: {evaluator_id}")
 
 ### Custom Evaluator Config JSON Format
 
-Save this as `custom_evaluator_config.json` and pass it to `aws bedrock-agentcore-control create-evaluator` with `--evaluator-config file://custom_evaluator_config.json`:
+Save this as `custom_evaluator_config.json` and pass it to `aws bedrock-agentcore-control create-evaluator` with `--evaluator-name <name> --level TRACE --evaluator-config file://custom_evaluator_config.json`:
 
 ```json
 {
@@ -384,7 +400,7 @@ Online evaluation results are written to CloudWatch Logs at:
 /aws/bedrock-agentcore/evaluations/results/{config-id}
 ```
 
-> **Note:** The log group name uses the config ID (e.g., `a1b2c3d4-...`), not the config name. You can find the config ID from `create_online_config()` response or `list_online_evaluation_configs()`.
+> **Note:** The log group name uses the config ID (e.g., `a1b2c3d4-...`), not the config name. You can find the config ID in the `create_online_evaluation_config()` response or in the `list_online_evaluation_configs()` output.
 
 Each log event contains a JSON object with OpenTelemetry-style attributes:
 
@@ -394,12 +410,11 @@ Each log event contains a JSON object with OpenTelemetry-style attributes:
     "gen_ai.evaluation.name": "Builtin.Helpfulness",
     "gen_ai.evaluation.score.value": 0.83,
     "gen_ai.evaluation.score.label": "Very Helpful",
-    "gen_ai.evaluation.explanation": "The response directly addresses the user's question with relevant and actionable information..."
+    "gen_ai.evaluation.explanation": "The response directly addresses the user's question with relevant and actionable information...",
+    "session.id": "session-456"
   },
   "traceId": "abc123def456",  // pragma: allowlist secret (example placeholder, not a real secret)
-  "spanId": "789ghi",
-  "sessionId": "session-456",
-  "timestamp": "2026-02-17T00:42:42.086Z"
+  "onlineEvaluationConfigId": "production_eval-XXXXXXXXXX"
 }
 ```
 
@@ -411,9 +426,9 @@ Each log event contains a JSON object with OpenTelemetry-style attributes:
 | `attributes.gen_ai.evaluation.score.value` | Numeric score from 0.0 to 1.0 |
 | `attributes.gen_ai.evaluation.score.label` | Human-readable label (e.g., "Very Helpful") |
 | `attributes.gen_ai.evaluation.explanation` | Detailed reasoning for the score |
-| `traceId` | The trace that was evaluated |
-| `spanId` | The specific span that was evaluated |
-| `sessionId` | The agent session ID |
+| `attributes.session.id` | The agent session ID |
+| `traceId` | The trace that was evaluated. Present on results from TRACE-level evaluators |
+| `onlineEvaluationConfigId` | The online evaluation config that produced the result |
 
 ### On-Demand Evaluation Results
 
@@ -447,42 +462,45 @@ Use this to pull evaluation results for analysis, export, or dashboard display.
 ```python
 import boto3
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 cloudwatch_logs = boto3.client("logs")
 
+
+def query_evaluation_results(config_id: str, days: int = 7) -> list[dict]:
+    """Return the evaluation result events written for an online evaluation config."""
+    log_group = f"/aws/bedrock-agentcore/evaluations/results/{config_id}"
+    end_time = datetime.now(timezone.utc)
+    start_time = end_time - timedelta(days=days)
+
+    results = []
+    next_token = None
+
+    while True:
+        params = {
+            "logGroupName": log_group,
+            "startTime": int(start_time.timestamp() * 1000),
+            "endTime": int(end_time.timestamp() * 1000),
+            "limit": 10000,
+        }
+        if next_token:
+            params["nextToken"] = next_token
+
+        response = cloudwatch_logs.filter_log_events(**params)
+
+        for event in response.get("events", []):
+            try:
+                results.append(json.loads(event["message"]))
+            except json.JSONDecodeError:
+                continue
+
+        next_token = response.get("nextToken")
+        if not next_token:
+            return results
+
+
 config_id = "your-config-id"  # Replace with actual config ID from create/list
-log_group = f"/aws/bedrock-agentcore/evaluations/results/{config_id}"
-
-end_time = datetime.utcnow()
-start_time = end_time - timedelta(days=7)
-
-results = []
-next_token = None
-
-while True:
-    params = {
-        "logGroupName": log_group,
-        "startTime": int(start_time.timestamp() * 1000),
-        "endTime": int(end_time.timestamp() * 1000),
-        "limit": 10000,
-    }
-    if next_token:
-        params["nextToken"] = next_token
-
-    response = cloudwatch_logs.filter_log_events(**params)
-
-    for event in response.get("events", []):
-        try:
-            log_data = json.loads(event["message"])
-            results.append(log_data)
-        except json.JSONDecodeError:
-            continue
-
-    next_token = response.get("nextToken")
-    if not next_token:
-        break
-
+results = query_evaluation_results(config_id)
 print(f"Retrieved {len(results)} evaluation results")
 ```
 
@@ -500,7 +518,7 @@ with open("evaluation_results.csv", "w", newline="") as f:
     for result in results:
         attrs = result.get("attributes", {})
         writer.writerow([
-            result.get("sessionId", ""),
+            attrs.get("session.id", ""),
             result.get("traceId", ""),
             attrs.get("gen_ai.evaluation.name", ""),
             attrs.get("gen_ai.evaluation.score.value", ""),
@@ -640,7 +658,9 @@ patterns and root causes of poor performance. For each pattern you identify:
 3. List affected session IDs
 4. Provide concrete evidence from the evaluation explanations
 
-Return JSON: {"patterns": [...], "summary": "...", "recommendations": [...]}"""
+Return only JSON in this shape:
+{"patterns": [{"pattern": "...", "frequency": 0, "evidence": "...", "affected_sessions": ["..."]}],
+"summary": "...", "recommendations": ["..."]}"""
 
     response = bedrock_runtime.invoke_model(
         modelId="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
@@ -742,6 +762,8 @@ low_scoring = [
     if r.get("attributes", {}).get("gen_ai.evaluation.score.value", 1.0) <= 0.5
 ]
 print(f"Found {len(low_scoring)} low-scoring evaluations")
+if not low_scoring:
+    raise SystemExit("No low-scoring evaluations to analyze.")
 
 # 2. Analyze patterns (~15-30 seconds)
 analysis = analyze_evaluation_patterns(low_scoring)
@@ -940,7 +962,7 @@ def aggregate_metrics(all_config_metrics: list[dict]) -> dict:
 Start with a small set of core evaluators and expand as needed:
 
 1. **Start with 3 core evaluators**: `Helpfulness`, `Correctness`, `GoalSuccessRate`
-2. **Add safety evaluators for production**: `Harmfulness`, `Maliciousness`
+2. **Add safety evaluators for production**: `Harmfulness`, `Stereotyping`
 3. **Add quality evaluators as needed**: `Faithfulness`, `Coherence`, `InstructionFollowing`
 4. **Add tool evaluators if using tools**: `ToolSelectionAccuracy`, `ToolParameterAccuracy`
 
@@ -1013,6 +1035,6 @@ Use consistent naming across your codebase:
 - [CreateOnlineEvaluationConfig API](https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CreateOnlineEvaluationConfig.html)
 - [Evaluate API](https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_Evaluate.html)
 - [AgentCore Samples Repository](https://github.com/awslabs/amazon-bedrock-agentcore-samples)
-- [Fullstack Solution Template for AgentCore](https://github.com/awslabs/amazon-bedrock-agentcore-samples/tree/main/fullstack-solution-template-for-agentcore)
+- [Fullstack Solution Template for AgentCore](https://github.com/awslabs/fullstack-solution-template-for-agentcore)
 - [CloudWatch Logs Pricing](https://aws.amazon.com/cloudwatch/pricing/)
 - [Bedrock Supported Regions](https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-regions.html)
