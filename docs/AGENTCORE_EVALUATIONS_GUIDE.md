@@ -997,7 +997,7 @@ cloudwatch_logs.put_retention_policy(
 | Operation | Typical Duration |
 |---|---|
 | Create online evaluation config | 10–30 seconds |
-| First results appear in CloudWatch | 2–5 minutes after next agent session |
+| First results appear in CloudWatch | A few minutes after a session has been inactive for the session timeout (15 minutes by default) |
 | On-demand evaluation (1 evaluator, 1 session) | 5–15 seconds |
 | On-demand evaluation (3 evaluators, 1 session) | 15–45 seconds |
 | Batch evaluation (10 sessions × 2 evaluators) | 3–4 minutes |
@@ -1021,7 +1021,7 @@ Use consistent naming across your codebase:
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
-| No metrics appearing | Results take 2–5 min to appear | Wait and refresh; verify `executionStatus` is `ENABLED` |
+| No metrics appearing | A session is evaluated only after it has been inactive for the session timeout (15 minutes by default) | Wait and refresh; verify `executionStatus` is `ENABLED` |
 | 403 on evaluation API calls | Missing IAM permissions | Add `bedrock-agentcore:*` to your role |
 | `ResourceNotFoundException` on log group | No evaluations have run yet | Invoke your agent to generate sessions, then wait |
 | Low evaluation counts vs. session count | Sampling rate too low | Increase `samplingPercentage` or generate more agent traffic |
