@@ -7,7 +7,7 @@ This guide covers how to use Amazon Bedrock AgentCore's evaluation capabilities 
 ## Table of Contents
 
 1. [Prerequisites](#prerequisites)
-2. [SDK Installation](#sdk-installation)
+2. [Installation](#installation)
 3. [Online (Live) Evaluations](#online-live-evaluations)
 4. [On-Demand Evaluations](#on-demand-evaluations)
 5. [Built-in Evaluators Reference](#built-in-evaluators-reference)
@@ -26,12 +26,86 @@ This guide covers how to use Amazon Bedrock AgentCore's evaluation capabilities 
 
 - A deployed AgentCore runtime with tracing enabled and at least one completed session.
 - Spans from an [instrumentation library that Evaluations supports](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/supported-frameworks.html), such as Strands Agents. The Claude Agent SDK patterns in this repository don't emit these spans, and evaluating their sessions fails with `Provided input has no spans to evaluate`.
-- AWS credentials in the runtime's Region with access to the evaluation APIs and CloudWatch Logs. For online evaluation, supply a service execution role that can read the trace log group and invoke the judge model. The caller needs `iam:PassRole` for that role. See the [evaluation prerequisites and role policies](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/evaluations-prerequisites.html).
+- AWS credentials in the runtime's Region with the [caller permissions](#caller-permissions) below. For online evaluation, a [service execution role](#create-the-service-execution-role).
 - Python with Boto3, plus Node.js 20.12 or later for the AgentCore CLI.
+
+### Caller permissions
+
+This policy covers the operations in this guide. Replace `<region>` and `<account-id>`. If you don't use the [AI-powered analysis](#ai-powered-analysis) examples, omit the `InvokeAnalysisModel` statement. For the full list of evaluation permissions, see [Evaluations prerequisites](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/evaluations-prerequisites.html).
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AgentCoreEvaluations",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:CreateEvaluator",
+        "bedrock-agentcore:GetEvaluator",
+        "bedrock-agentcore:ListEvaluators",
+        "bedrock-agentcore:UpdateEvaluator",
+        "bedrock-agentcore:DeleteEvaluator",
+        "bedrock-agentcore:CreateOnlineEvaluationConfig",
+        "bedrock-agentcore:GetOnlineEvaluationConfig",
+        "bedrock-agentcore:ListOnlineEvaluationConfigs",
+        "bedrock-agentcore:UpdateOnlineEvaluationConfig",
+        "bedrock-agentcore:DeleteOnlineEvaluationConfig",
+        "bedrock-agentcore:Evaluate",
+        "bedrock-agentcore:GetAgentRuntime"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PassEvaluationRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::<account-id>:role/AgentCoreEvaluationRole",
+      "Condition": {
+        "StringEquals": { "iam:PassedToService": "bedrock-agentcore.amazonaws.com" }
+      }
+    },
+    {
+      "Sid": "ReadSpansAndResults",
+      "Effect": "Allow",
+      "Action": ["logs:StartQuery", "logs:FilterLogEvents"],
+      "Resource": [
+        "arn:aws:logs:<region>:<account-id>:log-group:aws/spans",
+        "arn:aws:logs:<region>:<account-id>:log-group:aws/spans:*",
+        "arn:aws:logs:<region>:<account-id>:log-group:/aws/bedrock-agentcore/runtimes/*",
+        "arn:aws:logs:<region>:<account-id>:log-group:/aws/bedrock-agentcore/evaluations/*"
+      ]
+    },
+    {
+      "Sid": "ReadQueryResults",
+      "Effect": "Allow",
+      "Action": ["logs:GetQueryResults", "logs:StopQuery"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SetResultRetention",
+      "Effect": "Allow",
+      "Action": "logs:PutRetentionPolicy",
+      "Resource": "arn:aws:logs:<region>:<account-id>:log-group:/aws/bedrock-agentcore/evaluations/*"
+    },
+    {
+      "Sid": "InvokeAnalysisModel",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": [
+        "arn:aws:bedrock:<region>:<account-id>:inference-profile/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0"
+      ]
+    }
+  ]
+}
+```
+
+The `Evaluate` and `GetEvaluator` actions authorize against evaluator ARNs, and the built-in evaluators are AWS-owned, so the first statement uses `"Resource": "*"`. The AgentCore CLI's on-demand evaluation calls `GetAgentRuntime` to look up the runtime. `GetQueryResults` and `StopQuery` address a query by its ID rather than a log group, so they're granted on `*`.
 
 ---
 
-## SDK Installation
+## Installation
 
 ```sh
 python -m pip install --upgrade boto3
@@ -61,7 +135,7 @@ sequenceDiagram
 
     You->>SDK: create_online_evaluation_config(...)
     SDK->>AC: CreateOnlineEvaluationConfig
-    AC-->>SDK: config_id, execution_status
+    AC-->>SDK: onlineEvaluationConfigId, status
     SDK-->>You: Config created ✓
 
     loop Every sampled session
@@ -75,9 +149,92 @@ sequenceDiagram
     AC-->>You: configs[]
 ```
 
+### Create the service execution role
+
+Online evaluation runs as a service execution role that you pass in the configuration. The service uses it to query the runtime's traces, invoke the judge model, and write results. The AgentCore console and AgentCore CLI projects can create this role for you. For a runtime deployed by this template, create it yourself.
+
+Save this trust policy as `trust-policy.json`, replacing `<region>` and `<account-id>`. The conditions limit the role to evaluators and online evaluation configurations in your account.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "bedrock-agentcore.amazonaws.com" },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": {
+          "aws:SourceAccount": "<account-id>",
+          "aws:ResourceAccount": "<account-id>"
+        },
+        "ArnLike": {
+          "aws:SourceArn": [
+            "arn:aws:bedrock-agentcore:<region>:<account-id>:evaluator/*",
+            "arn:aws:bedrock-agentcore:<region>:<account-id>:online-evaluation-config/*"
+          ]
+        }
+      }
+    }
+  ]
+}
+```
+
+Save this permissions policy as `evaluation-permissions.json`. It's the policy from [Evaluations prerequisites](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/evaluations-prerequisites.html#service-execution-role).
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CloudWatchLogRead",
+      "Effect": "Allow",
+      "Action": ["logs:DescribeLogGroups", "logs:StartQuery", "logs:GetQueryResults"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CloudWatchLogWrite",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:<region>:<account-id>:log-group:/aws/bedrock-agentcore/evaluations/*"
+    },
+    {
+      "Sid": "CloudWatchIndexPolicy",
+      "Effect": "Allow",
+      "Action": ["logs:DescribeIndexPolicies", "logs:PutIndexPolicy"],
+      "Resource": [
+        "arn:aws:logs:<region>:<account-id>:log-group:aws/spans",
+        "arn:aws:logs:<region>:<account-id>:log-group:aws/spans:*"
+      ]
+    },
+    {
+      "Sid": "BedrockInvoke",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:<region>::foundation-model/*",
+        "arn:aws:bedrock:<region>:<account-id>:inference-profile/*"
+      ]
+    }
+  ]
+}
+```
+
+Built-in evaluators use a model that AgentCore manages. The `BedrockInvoke` statement is needed for custom evaluators, and you can narrow it to the judge models those evaluators use.
+
+Create the role. The name matches the `iam:PassRole` statement in the [caller permissions](#caller-permissions).
+
+```sh
+aws iam create-role --role-name AgentCoreEvaluationRole \
+  --assume-role-policy-document file://trust-policy.json
+aws iam put-role-policy --role-name AgentCoreEvaluationRole \
+  --policy-name AgentCoreEvaluationPermissions \
+  --policy-document file://evaluation-permissions.json
+```
+
 ### Create an Online Evaluation Config
 
-Set `EVALUATION_ROLE_ARN` to the service execution role ARN, `TRACE_LOG_GROUP` to the CloudWatch log group that receives the runtime's spans, and `OTEL_SERVICE_NAME` to the `service.name` attribute in those spans.
+Set `EVALUATION_ROLE_ARN` to the service execution role ARN. For an AgentCore runtime, set `TRACE_LOG_GROUP` to `/aws/bedrock-agentcore/runtimes/<runtime-id>-DEFAULT`, and set `OTEL_SERVICE_NAME` to `<runtime-name>.DEFAULT`. That's the `service.name` the runtime writes on its spans. The runtime ID is the last segment of the runtime ARN.
 
 ```python
 import os
@@ -103,16 +260,18 @@ A configuration accepts one update at a time. While an update is in progress its
 ```python
 import time
 
-def wait_until_active(config_id):
-    while True:
+def wait_until_active(config_id, timeout_seconds=300):
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
         status = control_client.get_online_evaluation_config(
             onlineEvaluationConfigId=config_id
         )["status"]
         if status == "ACTIVE":
             return
-        if status in ("CREATE_FAILED", "UPDATE_FAILED", "ERROR"):
+        if status in ("CREATE_FAILED", "UPDATE_FAILED", "DELETING", "ERROR"):
             raise RuntimeError(f"Online evaluation config is {status}")
         time.sleep(5)
+    raise TimeoutError(f"Config {config_id} not ACTIVE after {timeout_seconds}s")
 
 wait_until_active(config_id)
 control_client.update_online_evaluation_config(
@@ -153,21 +312,27 @@ agentcore eval ondemand evaluate \
   --evaluators Builtin.Helpfulness Builtin.Correctness --json
 ```
 
+This command works for any AgentCore runtime, including runtimes this template deploys with CDK or Terraform. It doesn't need an AgentCore CLI project. The CLI looks up the runtime by ID and reads the session from the `aws/spans` log group and the runtime's log group. By default it looks back 7 days; use `--lookback-days` or `--start-time` and `--end-time` for other windows.
+
 ### Evaluate session spans with Boto3
 
-If your application already collects spans, pass the full list of OpenTelemetry span documents to `evaluate`. The [on-demand evaluation walkthrough](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/getting-started-on-demand.html) shows how to download the spans for a session. Save the list as `session-spans.json` for this example.
+To call `evaluate` yourself, pass every OpenTelemetry document recorded for the session. That's the spans in `aws/spans` and the log events in the runtime's log group. If the log events are missing, the result has the `errorCode` `LogEventMissingException`. The `get_session_spans` function in [Retrieve the spans for a session](#retrieve-the-spans-for-a-session) collects both.
 
 ```python
-import json
 import boto3
 
-with open("session-spans.json", encoding="utf-8") as source:
-    spans = json.load(source)
+# runtime_id: last segment of the runtime ARN. session_id: from an invocation.
+documents = get_session_spans(runtime_id, session_id)
+if not documents:
+    raise ValueError(f"No spans for session {session_id} in the lookback window")
 response = boto3.client("bedrock-agentcore").evaluate(
-    evaluatorId="Builtin.Helpfulness", evaluationInput={"sessionSpans": spans}
+    evaluatorId="Builtin.Helpfulness", evaluationInput={"sessionSpans": documents}
 )
 for result in response["evaluationResults"]:
-    print(result.get("value"), result.get("label"), result.get("explanation"))
+    if "errorCode" in result:
+        print(result["errorCode"], result["errorMessage"])
+    else:
+        print(result.get("value"), result.get("label"), result.get("explanation"))
 ```
 
 ---
@@ -224,10 +389,12 @@ Use this matrix to decide which evaluators to enable based on your use case:
 | Use Case | Recommended Evaluators |
 |---|---|
 | General-purpose chatbot | `Helpfulness`, `Correctness`, `GoalSuccessRate` |
-| RAG / knowledge retrieval | `Faithfulness`, `ResponseRelevance`, `Correctness` |
+| RAG / knowledge retrieval | `Faithfulness`, `Correctness`, plus a [custom evaluator](#custom-evaluators) for retrieval quality |
 | Tool-using agent | `ToolSelectionAccuracy`, `ToolParameterAccuracy`, `GoalSuccessRate` |
 | Safety-critical application | `Harmfulness`, `Stereotyping`, `Refusal` |
 | Instruction-following tasks | `InstructionFollowing`, `Coherence`, `Conciseness` |
+
+No built-in evaluator scores whether retrieved context is relevant to the user's question. `Faithfulness` checks that the response stays true to the context it was given. To score retrieval itself, write a TRACE-level custom evaluator whose instructions judge the retrieved passages in `{context}` against the user's request.
 
 ### Listing Available Evaluators Programmatically
 
@@ -810,16 +977,142 @@ Session (conversation)
     └── Span: agent_response
 ```
 
-### Retrieve trace records
+AgentCore Runtime writes spans to the `aws/spans` log group and log events to the runtime's log group, `/aws/bedrock-agentcore/runtimes/<runtime-id>-DEFAULT`. Each record carries the runtime's `service.name`, `<runtime-name>.DEFAULT`, and the `session.id` attribute. The examples below query both log groups with CloudWatch Logs Insights and work for any runtime, including the ones this template deploys.
 
-For a runtime deployed from an AgentCore CLI project, run these commands from the project directory. Set `RUNTIME_NAME` to its logical name and select a trace ID from the list.
+### Run a Logs Insights query
+
+```python
+import json
+import re
+import time
+from collections import defaultdict
+
+import boto3
+
+logs_client = boto3.client("logs")
+control_client = boto3.client("bedrock-agentcore-control")
+
+SPANS_LOG_GROUP = "aws/spans"
+
+
+def run_insights_query(log_groups, query, hours, timeout_seconds=120):
+    """Run a CloudWatch Logs Insights query and return each row as a dict."""
+    end_time = int(time.time())
+    query_id = logs_client.start_query(
+        logGroupNames=log_groups,
+        startTime=end_time - hours * 3600,
+        endTime=end_time,
+        queryString=query,
+    )["queryId"]
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        response = logs_client.get_query_results(queryId=query_id)
+        if response["status"] not in ("Scheduled", "Running"):
+            break
+        if time.monotonic() > deadline:
+            logs_client.stop_query(queryId=query_id)
+            raise TimeoutError(f"Logs Insights query {query_id} still running after {timeout_seconds}s")
+        time.sleep(1)
+    if response["status"] != "Complete":
+        raise RuntimeError(f"Logs Insights query ended with status {response['status']}")
+    return [{field["field"]: field["value"] for field in row} for row in response["results"]]
+
+
+def service_name(runtime_id, endpoint="DEFAULT"):
+    """Return the service.name that a runtime writes on its spans."""
+    runtime = control_client.get_agent_runtime(agentRuntimeId=runtime_id)
+    return f"{runtime['agentRuntimeName']}.{endpoint}"
+```
+
+### List sessions
+
+This query feeds a session explorer: one row per session, newest first. Like the CLI, the examples look back 7 days by default.
+
+```python
+def list_sessions(runtime_id, hours=168):
+    """Summarize a runtime's recent sessions, newest first."""
+    query = f"""
+        filter resource.attributes.service.name = '{service_name(runtime_id)}'
+        | stats count(*) as spanCount, count_distinct(traceId) as traceCount,
+                min(@timestamp) as firstSeen, max(@timestamp) as lastSeen
+          by attributes.session.id as sessionId
+        | sort lastSeen desc
+        | limit 100"""
+    rows = run_insights_query([SPANS_LOG_GROUP], query, hours)
+    return [row for row in rows if row.get("sessionId")]
+```
+
+### Retrieve the spans for a session
+
+The function returns the spans and log events for a session. Pass the result to `evaluate`, or to `build_trace_tree` below.
+
+```python
+def get_session_spans(runtime_id, session_id, hours=168, endpoint="DEFAULT"):
+    """Return the OpenTelemetry documents recorded for one session, oldest first."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", session_id):
+        raise ValueError(f"Unexpected session ID: {session_id!r}")
+    query = f"""
+        fields @message
+        | filter resource.attributes.service.name = '{service_name(runtime_id, endpoint)}'
+        | filter attributes.session.id = '{session_id}'
+        | sort @timestamp asc
+        | limit 10000"""
+    runtime_log_group = f"/aws/bedrock-agentcore/runtimes/{runtime_id}-{endpoint}"
+    documents = []
+    for log_group in (SPANS_LOG_GROUP, runtime_log_group):
+        try:
+            rows = run_insights_query([log_group], query, hours)
+        except logs_client.exceptions.ResourceNotFoundException:
+            continue
+        documents.extend(json.loads(row["@message"]) for row in rows)
+    return documents
+```
+
+### Build a trace timeline
+
+Spans have `traceId`, `spanId`, `parentSpanId`, `name`, `startTimeUnixNano`, and `durationNano`. Log events have `timeUnixNano` instead of `startTimeUnixNano`, so this function skips them.
+
+```python
+def build_trace_tree(documents):
+    """Group spans by trace and nest each span under its parent."""
+    spans_by_trace = defaultdict(list)
+    for document in documents:
+        if document.get("spanId") and "startTimeUnixNano" in document:
+            spans_by_trace[document["traceId"]].append(document)
+
+    traces = {}
+    for trace_id, spans in spans_by_trace.items():
+        span_ids = {span["spanId"] for span in spans}
+        children = defaultdict(list)
+        for span in sorted(spans, key=lambda span: span.get("startTimeUnixNano", 0)):
+            parent = span.get("parentSpanId")
+            children[parent if parent in span_ids else None].append(span)
+
+        def to_node(span):
+            return {
+                "name": span["name"],
+                "spanId": span["spanId"],
+                "durationMs": span.get("durationNano", 0) / 1e6,
+                "children": [to_node(child) for child in children[span["spanId"]]],
+            }
+
+        traces[trace_id] = [to_node(root) for root in children[None]]
+    return traces
+
+
+sessions = list_sessions(runtime_id)
+if not sessions:
+    raise SystemExit("No sessions in the lookback window.")
+for trace_id, roots in build_trace_tree(get_session_spans(runtime_id, sessions[0]["sessionId"])).items():
+    print(trace_id, [root["name"] for root in roots])
+```
+
+For a runtime deployed from an AgentCore CLI project, the CLI also prints traces. Run these commands from the project directory, with `RUNTIME_NAME` set to the runtime's name in the project:
 
 ```sh
 agentcore traces runtime list --name "$RUNTIME_NAME" --since 1h
 agentcore traces runtime get "$TRACE_ID" --name "$RUNTIME_NAME" --since 1h --output trace.json
 ```
-
-For runtimes deployed by the fullstack template, use the [CloudWatch Logs Insights example](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/getting-started-on-demand.html#download-span-logs) to retrieve the spans for a session. Group the span records by `traceId`, then match each `parentSpanId` to its parent span's `spanId` to build a trace timeline.
 
 ---
 
@@ -873,7 +1166,7 @@ With evaluation results and observability data, you can build a dashboard to mon
 | Summary Tiles | Aggregated CloudWatch results | Total evaluations, average score, low-score count (< 0.5), high-score count (≥ 0.8) |
 | Score Distribution | Aggregated CloudWatch results | Bar chart of scores across bins (0.0–0.2, 0.2–0.4, etc.) |
 | Per-Evaluator Metrics | Aggregated CloudWatch results | Each evaluator's average score and count, color-coded (green ≥ 0.8, yellow ≥ 0.6, red < 0.6) |
-| Session Explorer | CloudWatch Logs Insights | Browsable list of sessions with scores, trace counts, timestamps |
+| Session Explorer | CloudWatch Logs Insights, joined with evaluation results by `session.id` | Browsable list of sessions with trace counts, timestamps, and scores |
 | Trace Viewer | CloudWatch Logs Insights | Timeline visualization of traces and spans, showing parent-child hierarchy |
 | On-Demand Eval Panel | AgentCore `evaluate` API | Select evaluators, run against a session, display scores and explanations |
 | AI Analysis Panel | Bedrock `invoke_model` | Pattern analysis, recommendations, prompt improvement suggestions |
@@ -1000,7 +1293,6 @@ cloudwatch_logs.put_retention_policy(
 | First results appear in CloudWatch | A few minutes after a session has been inactive for the session timeout (15 minutes by default) |
 | On-demand evaluation (1 evaluator, 1 session) | 5–15 seconds |
 | On-demand evaluation (3 evaluators, 1 session) | 15–45 seconds |
-| Batch evaluation (10 sessions × 2 evaluators) | 3–4 minutes |
 | AI pattern analysis (~50 results) | 15–30 seconds |
 | AI prompt improvement generation | 20–60 seconds |
 
@@ -1010,7 +1302,7 @@ Use consistent naming across your codebase:
 
 | Concept | Python variable | JSON (API responses) |
 |---|---|---|
-| Agent identifier | `agent_id` | `agentId` |
+| Runtime identifier | `runtime_id` | `agentRuntimeId` |
 | Config identifier | `config_id` | `onlineEvaluationConfigId` |
 | Session identifier | `session_id` | `sessionId` |
 | Evaluator identifier | `evaluator_id` | `evaluatorId` |
@@ -1022,7 +1314,8 @@ Use consistent naming across your codebase:
 | Symptom | Likely Cause | Fix |
 |---|---|---|
 | No metrics appearing | A session is evaluated only after it has been inactive for the session timeout (15 minutes by default) | Wait and refresh; verify `executionStatus` is `ENABLED` |
-| 403 on evaluation API calls | Missing IAM permissions | Add `bedrock-agentcore:*` to your role |
+| `AccessDeniedException` on evaluation API calls | Missing IAM permissions | Attach the [caller permissions](#caller-permissions) policy. For online evaluation, also check the [service execution role](#create-the-service-execution-role) |
+| `LogEventMissingException` in an `evaluate` result | The input has spans but not the runtime's log events | Include the runtime log group's documents; see [Retrieve the spans for a session](#retrieve-the-spans-for-a-session) |
 | `ResourceNotFoundException` on log group | No evaluations have run yet | Invoke your agent to generate sessions, then wait |
 | Low evaluation counts vs. session count | Sampling rate too low | Increase `samplingPercentage` or generate more agent traffic |
 | `FilterLogEvents` throttled | CloudWatch 5 req/sec limit | Add pagination delays or use CloudWatch Logs Insights |
@@ -1034,7 +1327,7 @@ Use consistent naming across your codebase:
 - [AgentCore Evaluations Documentation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/evaluations.html)
 - [CreateOnlineEvaluationConfig API](https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CreateOnlineEvaluationConfig.html)
 - [Evaluate API](https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_Evaluate.html)
-- [AgentCore Samples Repository](https://github.com/awslabs/amazon-bedrock-agentcore-samples)
+- [AgentCore Samples Repository](https://github.com/awslabs/agentcore-samples)
 - [Fullstack Solution Template for AgentCore](https://github.com/awslabs/fullstack-solution-template-for-agentcore)
 - [CloudWatch Logs Pricing](https://aws.amazon.com/cloudwatch/pricing/)
 - [Bedrock Supported Regions](https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-regions.html)
