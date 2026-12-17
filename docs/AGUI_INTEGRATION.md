@@ -8,23 +8,25 @@ Guide for using the AG-UI (Agent-User Interaction) protocol patterns in FAST.
 
 [AG-UI](https://docs.ag-ui.com/concepts/overview) is an open protocol that defines a standard SSE event format for agent-to-frontend communication. Instead of each framework emitting its own event schema (Strands events, LangChain message chunks, etc.), AG-UI provides a unified event vocabulary: `TEXT_MESSAGE_CONTENT`, `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_RESULT`, `RUN_FINISHED`, and so on.
 
-FAST includes two AG-UI agent patterns:
+FAST includes three AG-UI agent patterns:
 
 | Pattern | Framework | Location |
 |---------|-----------|----------|
 | `agui-strands-agent` | Strands + `ag-ui-strands` | `agent_patterns/agui-strands-agent/` |
 | `agui-langgraph-agent` | LangGraph + `copilotkit` | `agent_patterns/agui-langgraph-agent/` |
+| `agui-pydantic-agent` | Pydantic AI + `pydantic_ai.ui.ag_ui` | `agent_patterns/agui-pydantic-agent/` |
 
-Both patterns target **AG-UI 1.0**:
+All three patterns target **AG-UI 1.0**:
 
 | Pattern | AG-UI packages |
 |---------|----------------|
 | `agui-strands-agent` | `ag-ui-protocol` 1.0.0, `ag-ui-strands` 1.0.x (requires `strands-agents` 1.55+) |
 | `agui-langgraph-agent` | `ag-ui-protocol` 1.0.0, `ag-ui-langgraph` 0.0.47+, `copilotkit` 0.1.97+ |
+| `agui-pydantic-agent` | `ag-ui-protocol` 1.0.0, `pydantic-ai-slim[ag-ui]` 2.78+ (no bridge package) |
 
 Upgrade these as a set. A 1.0 client rejects malformed events instead of ignoring them, and `RUN_STARTED` now carries `protocolVersion: "1.0"`, so mixing a 1.0 client with a pre-1.0 adapter (or the reverse) is not supported. See the [AG-UI 1.0 migration guide](https://docs.ag-ui.com/migrating-to-1-0).
 
-Both patterns use `BedrockAgentCoreApp` as the entrypoint (same as the HTTP patterns), which means AgentCore Runtime headers (WorkloadAccessToken, Authorization, Session-Id) are available for Gateway auth, Memory, and secure user identity extraction.
+All three patterns use `BedrockAgentCoreApp` as the entrypoint (same as the HTTP patterns), which means AgentCore Runtime headers (WorkloadAccessToken, Authorization, Session-Id) are available for Gateway auth, Memory, and secure user identity extraction.
 
 ---
 
@@ -47,7 +49,7 @@ Agent Container
   │  BedrockAgentCoreApp reads headers → sets ContextVars
   │  @entrypoint handler creates agent, runs it
   ▼
-AG-UI Wrapper (StrandsAgent / LangGraphAGUIAgent)
+AG-UI Wrapper (StrandsAgent / LangGraphAGUIAgent / AGUIAdapter)
   │
   │  Translates framework events → AG-UI SSE events
   ▼
@@ -93,6 +95,18 @@ Uses the `copilotkit` python library (`LangGraphAGUIAgent`) to wrap a LangGraph 
 
 **Includes**: AgentCore Memory (checkpointer), Gateway MCP tools, Code Interpreter, CopilotKit middleware, AG-UI SSE streaming.
 
+### AG-UI Pydantic AI (`agui-pydantic-agent`)
+
+**Location**: `agent_patterns/agui-pydantic-agent/`
+
+Uses Pydantic AI's built-in AG-UI adapter (`pydantic_ai.ui.ag_ui.AGUIAdapter`), so no separate bridge package is needed. The agent is created per-request inside the `@entrypoint` handler with a fresh Gateway MCP toolset (`MCPToolset` over streamable HTTP, tools prefixed `gateway_`) and a Code Interpreter tool; `AGUIAdapter.run_stream()` turns the Pydantic AI run into AG-UI events. The payload is parsed with `AGUIAdapter.build_run_input()`, which skips content types the installed `ag-ui-protocol` does not know (with a warning) instead of rejecting the request.
+
+Stop passes a Pydantic AI `CancellationToken` to the run (see [Stop Streaming](STOP_STREAMING.md)), and MCP Apps pages come from the adapter's own `mcp-apps` activity events (see [MCP Apps](MCP_APPS.md)).
+
+The chat sends only the new message of each turn, so the pattern keeps the conversation on the server: the adapter gets a Pydantic AI `ConversationStore` as `conversation_store`, loads the conversation of the request's `threadId` (the runtime session id) before the run and saves the turn after it. `conversation_scope` is the user id from the JWT, so another user who sends the same `threadId` gets a `RUN_ERROR`, not the conversation. The pattern uses `InMemoryConversationStore`, which lasts as long as the AgentCore Runtime session's microVM. For history that outlives the session, pass a durable store instead, such as `PostgresConversationStore`, `SqliteConversationStore` or `MongoConversationStore` from `pydantic-ai-harness`. There is no AgentCore Memory store for Pydantic AI yet.
+
+**Includes**: Server-held conversation history, Gateway MCP tools, Code Interpreter, Stop, MCP Apps, AG-UI SSE streaming.
+
 ---
 
 ## Frontend
@@ -109,7 +123,7 @@ The frontend automatically sends the correct payload format based on the pattern
 
 ### MCP Apps
 
-The `agui-strands-agent` pattern can show interactive pages for MCP tools that declare one, using an `ACTIVITY_SNAPSHOT` event and `__proxiedMCPRequest` runs. See [MCP Apps](MCP_APPS.md).
+The `agui-strands-agent` and `agui-pydantic-agent` patterns can show interactive pages for MCP tools that declare one, using an `ACTIVITY_SNAPSHOT` event and `__proxiedMCPRequest` runs. See [MCP Apps](MCP_APPS.md).
 
 ---
 
@@ -119,7 +133,7 @@ Set the pattern in `infra-cdk/config.yaml`:
 
 ```yaml
 backend:
-  pattern: agui-strands-agent    # or agui-langgraph-agent
+  pattern: agui-strands-agent    # or agui-langgraph-agent, agui-pydantic-agent
   deployment_type: docker
 ```
 

@@ -1,0 +1,5 @@
+# Pydantic AI AG-UI agent dependencies (AG-UI 1.0)
+pydantic-ai-slim[ag-ui,bedrock,mcp]==2.78.0
+ag-ui-protocol==1.0.0
+bedrock-agentcore==1.26.1
+PyJWT[crypto]==2.15.0
